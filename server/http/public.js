@@ -158,17 +158,20 @@ function createPublicRoutes(ctx) {
             }, { cacheable: true });
         }
         const crumbs = topic ? [{ name: 'OpenVibe.News', url: '/' }, { name: 'Topics', url: '/topics' }, { name: topic.name }] : null;
+        // A topic's briefs and wire are what it has to read before any story (12-09: every topic page was noindex).
+        const extras = topic && pager.page === 1 ? await topicExtras(topic) : {};
+        const hasExtras = Boolean((extras.topicBriefs && extras.topicBriefs.length) || (extras.topicWire && extras.topicWire.length));
         send(req, res, 200, {
             title: topic ? topic.name : null,
             description: topic ? (topic.description || `Stories on ${topic.name}.`) : 'Source-backed stories: every paragraph cites the reports it rests on.',
             summary: topic ? undefined : SITE_SUMMARY,
-            decision: pageDecision(canonical, { empty: total === 0 && !wire.length, query: ['page'] }),
+            decision: pageDecision(canonical, { empty: total === 0 && !wire.length && !hasExtras, query: ['page'] }),
             canonical, feeds,
             prev: pager.prev ? pager.prev.href : null, next: pager.next ? pager.next.href : null,
             jsonLd: topic
                 ? [seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : canonical })))]
                 : [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.News', url: publication.abs('/') }],
-            body: topic ? pages.topicPage({ topic, items, pager, feeds, breadcrumbs: crumbs, ...(pager.page === 1 ? await topicExtras(topic) : {}) })
+            body: topic ? pages.topicPage({ topic, items, pager, feeds, breadcrumbs: crumbs, ...extras })
                 : pages.home({ items, pager, topics: await topics.list(), feeds }),
         }, { cacheable: true });
     }
@@ -180,10 +183,10 @@ function createPublicRoutes(ctx) {
         body: frame.updatesBody({ service: 'news', siteName: 'OpenVibe.News' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
     }, { cacheable: true }));
     router.get('/', wrap(async (req, res) => await listing(req, res, {})));
-    // The wire (render/pages.js): what the sources report, grouped, with the outlets' own headlines and links. Not
-    // indexed: it is other publishers' headlines, not News' writing; its links are followed.
+    // The wire (render/pages.js): what the sources report, grouped, with the outlets' own headlines and links.
+    // Indexed since 12-09 (the owner: every page crawlable, none hidden from search), its links followed.
     router.get('/wire', wrap(async (req, res) => {
-        const decision = seo.evaluate({ state: 'published', visibility: 'public', canonicalUrl: seo.canonicalUrl(config.baseUrl, '/wire'), wordCount: 0, noindex: true }, { policy: { minWords: 0 }, now: store.now() });
+        const decision = pageDecision('/wire');
         send(req, res, 200, {
             title: 'The wire', description: 'What the sources OpenVibe.News follows report now, grouped, before an editor writes a story.',
             decision, canonical: `${config.baseUrl}/wire`, body: pages.wirePage({ clusters: await clusters.wire({ limit: 40 }) }),
@@ -191,8 +194,9 @@ function createPublicRoutes(ctx) {
     }));
 
     // ── AI briefs and the live view (domain/briefs.js, render/briefs.js) ──
-    // Briefs are AI text: labelled, every paragraph cited, never a story. They are noindex until a person reviews
-    // them (the /admin/review queue); a reviewed, current summary may be indexed. A reader may ask for another
+    // Briefs are AI text: labelled, every paragraph cited, never a story. A brief page is noindex until it is reviewed
+    // (a person in /admin/review, or News' AI editor, domain/briefs.js editorSweep); a reviewed, current summary is
+    // indexed. The list of briefs is indexed (12-09). A reader may ask for another
     // tone or the outlets' comparison (a POST, from this site, a few an address and a few dozen an hour in all), never a
     // crawler following a link.
     const noindex = (path) => seo.evaluate({ state: 'published', visibility: 'public', canonicalUrl: seo.canonicalUrl(config.baseUrl, path), wordCount: 0, noindex: true }, { policy: { minWords: 0 }, now: store.now() });
@@ -205,7 +209,7 @@ function createPublicRoutes(ctx) {
     const canMake = () => Boolean(briefs && config.briefs.enabled && ctx.ai && ctx.ai.enabled);
 
     router.get('/briefs', wrap(async (req, res) => {
-        send(req, res, 200, { title: 'AI briefs', description: 'What the reports on a subject say, summarized by AI with every paragraph linked to its reports.', decision: noindex('/briefs'), canonical: `${config.baseUrl}/briefs`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.briefsIndex({ briefs: briefs ? await briefs.latest(40) : [] }) }, { cacheable: true });
+        send(req, res, 200, { title: 'AI briefs', description: 'What the reports on a subject say, summarized by AI with every paragraph linked to its reports.', decision: pageDecision('/briefs'), canonical: `${config.baseUrl}/briefs`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.briefsIndex({ briefs: briefs ? await briefs.latest(40) : [] }) }, { cacheable: true });
     }));
 
     router.get('/briefs/:id', wrap(async (req, res) => {

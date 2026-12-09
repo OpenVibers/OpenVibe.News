@@ -29,6 +29,9 @@ const TONE_TEXT = { brief: 'In brief', neutral: 'Summary', explained: 'Explained
 const KINDS = ['summary', 'perspectives'];
 const MIN_REPORTS = 2;
 const SWEEP_PER_TICK = 6;
+// News' own AI editor (12-09): briefs it reviews on each tick. Nothing reviewed the first 152, so none was indexed.
+const EDITOR_PER_TICK = 8;
+const EDITOR_PRINCIPAL = 'svc:news.ai-editor';
 const SWEEP_WINDOW_MS = 72 * 3_600_000;
 
 const parse = (v, d) => { try { return typeof v === 'string' ? JSON.parse(v) : (v == null ? d : v); } catch { return d; } };
@@ -65,6 +68,9 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
             WHERE c.status = 'open' AND c.window_end >= ? GROUP BY c.id, c.updated_at, c.window_end HAVING count(i.id) >= ? AND count(DISTINCT i.outlet) >= ? ORDER BY c.window_end DESC LIMIT 200`),
     };
 
+    // A report as the AI client sends it (clients/ai.js run), in citation order.
+    const asSource = (r) => ({ id: r.id, sources_item_id: r.sources_item_id, headline: r.headline, url: r.canonical_url, outlet: r.outlet,
+        authors: parse(r.authors, []), published_at: r.published_at, retrieved_at: r.retrieved_at, summary: r.summary });
     const fresh = (row, cluster, n) => Boolean(row && Number(row.item_count) === n && Number(row.cluster_updated_at) === Number(cluster.updated_at));
 
     /** The stored brief, and whether it still matches its cluster. */
@@ -194,11 +200,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         if (kind === 'summary' && outlets.size < MIN_OUTLETS) throw Object.assign(new Error(`Only ${outlets.size === 1 ? 'one outlet has' : `${outlets.size} outlets have`} reported this; a summary needs ${MIN_OUTLETS}`), { code: 'brief.too_few_outlets', status: 422 });
         if (kind === 'perspectives' && outlets.size < 2) throw Object.assign(new Error('Comparing how outlets frame it needs two outlets or more'), { code: 'brief.one_outlet', status: 422 });
         const workflow = kind === 'perspectives' ? 'news.compare_perspectives' : 'news.summarize_story';
-        const result = await ai.run(workflow, {
-            topic: cluster.label, tone: kind === 'summary' ? tone : null,
-            sources: reports.map((r) => ({ id: r.id, sources_item_id: r.sources_item_id, headline: r.headline, url: r.canonical_url, outlet: r.outlet,
-                authors: parse(r.authors, []), published_at: r.published_at, retrieved_at: r.retrieved_at, summary: r.summary })),
-        });
+        const result = await ai.run(workflow, { topic: cluster.label, tone: kind === 'summary' ? tone : null, sources: reports.map(asSource) });
         const ids = reports.map((r) => r.id);
         const draft = draftFromOutput(workflow, result.output, ids);
         if (!draft.paragraphs.length) throw Object.assign(new Error('The AI run returned no cited text; no brief was made'), { code: 'brief.nothing_cited', status: 422 });
@@ -224,9 +226,44 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         return made;
     }
 
+    /**
+     * News' AI editor (12-09): OpenVibe.AI's news.review_brief checks one current neutral summary against the reports
+     * it cites and the verdict is recorded as an ai_editor review of that exact text (review-kind.js: an approval
+     * indexes the brief, "Checked by OpenVibe's AI editor"; a rejection waits for a person in /admin/review). The
+     * stub provider's synthetic verdict is never recorded. Returns the review, or null when there was nothing to check.
+     */
+    async function editorReview(clusterId) {
+        const got = await get(clusterId, { kind: 'summary', tone: 'neutral' });
+        if (!got || !got.brief || got.brief.stub || !got.enough || !got.fresh || !got.brief.paragraphs.length) return null;
+        const at = new Map(got.reports.map((r, i) => [r.id, i]));
+        const paragraphs = got.brief.paragraphs.map((p) => ({ text: p.text, citations: (p.sources || []).map((id) => at.get(id)).filter(Number.isInteger) }));
+        const result = await ai.run('news.review_brief', { topic: got.cluster.label, headline: got.brief.headline, paragraphs, sources: got.reports.map(asSource) });
+        if (result.stub) return null;
+        const out = result.output || {};
+        const problems = (Array.isArray(out.problems) ? out.problems : []).filter((p) => p && String(p.text || '').trim());
+        const decision = out.decision === 'approved' && !problems.length ? 'approved' : 'rejected';
+        const note = [String(out.note || '').trim(), ...problems.slice(0, 5).map((p) => `- ${String(p.text).trim().slice(0, 300)}`)].filter(Boolean).join('\n').slice(0, 2000) || null;
+        return reviewShape(await q.reviewInsert.get(String(clusterId), 'summary', 'neutral', Number(got.brief.created_at), EDITOR_PRINCIPAL, reviewKind.AI_EDITOR, decision, note, store.now()));
+    }
+
+    /** The editor's tick: the briefs waiting that it has not decided yet (its rejection waits for a person), oldest first. */
+    async function editorSweep({ limit = EDITOR_PER_TICK } = {}) {
+        if (!ai || !ai.enabled || !(ai.WORKFLOWS || []).includes('news.review_brief')) return 0;
+        let done = 0;
+        for (const item of await pendingReviews()) {
+            if (done >= limit) break;
+            if (item.reviewed) continue;
+            try { if (await editorReview(item.id)) done += 1; } catch (err) {
+                (log.warn || log.log)(`[News] AI editor on ${item.id}: ${err.code || err.message}`);
+                if (String(err.code || '').startsWith('ai.')) break;   // AI is down or refusing: the next tick tries again
+            }
+        }
+        return done;
+    }
+
     const latest = async (limit = 12) => (await q.latest.all(MIN_OUTLETS, limit)).map((r) => ({ ...shape(r), label: r.label, window_end: Number(r.window_end), outlets: Number(r.outlets) }));
 
-    return { TONES, TONE_TEXT, KINDS, MIN_REPORTS, MIN_OUTLETS, get, make, sweep, latest, review, reviewOf, reviewsOf, isApproved, pendingReviews, reviewed };
+    return { TONES, TONE_TEXT, KINDS, MIN_REPORTS, MIN_OUTLETS, EDITOR_PRINCIPAL, get, make, sweep, editorReview, editorSweep, latest, review, reviewOf, reviewsOf, isApproved, pendingReviews, reviewed };
 }
 
 module.exports = { createBriefs, TONES, TONE_TEXT, MIN_REPORTS };

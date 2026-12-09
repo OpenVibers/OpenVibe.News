@@ -14,7 +14,13 @@ function createWorker({ config, ingest, outbox, briefs = null, log = console }) 
     /** AI briefs for the busiest recent clusters (server/domain/briefs.js); a failure waits for the next tick. */
     async function briefTick() {
         if (!briefs) return 0;
-        try { return await briefs.sweep(); } catch (err) { log.error('[News] brief tick failed:', err.message); return 0; }
+        let made = 0;
+        try { made = await briefs.sweep(); } catch (err) { log.error('[News] brief tick failed:', err.message); }
+        // Then the AI editor reviews what is waiting (domain/briefs.js editorSweep): an approval indexes a brief.
+        if (briefs.editorSweep) {
+            try { await briefs.editorSweep(); } catch (err) { log.error('[News] AI editor tick failed:', err.message); }
+        }
+        return made;
     }
 
     async function pullTick() {

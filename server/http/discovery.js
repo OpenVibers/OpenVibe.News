@@ -192,6 +192,13 @@ function createDiscoveryRoutes(ctx) {
             const t = e.story.published_at;
             if (!byTopic.has(e.story.topic_id) || byTopic.get(e.story.topic_id) < t) byTopic.set(e.story.topic_id, t);
         }
+        // A topic with briefs or wire in the last 30 days is a page worth indexing before any story (12-09; its page
+        // decides the same way, http/public.js listing).
+        for (const t of await topics.list()) {
+            if (t.status !== 'active' || byTopic.has(t.id) || !clusters || !clusters.topicWire) continue;
+            const wire = await clusters.topicWire(t.slug, { limit: 1 });
+            if (wire.length) byTopic.set(t.id, Number(wire[0].updated) || store.now());
+        }
         const entries = [];
         for (const [id, storyLastmod] of byTopic) {
             const topic = await topics.byId(id);

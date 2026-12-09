@@ -15,7 +15,7 @@
  */
 const { serviceAuth } = require('openvibe-contracts');
 
-const WORKFLOWS = ['news.summarize_story', 'news.compare_perspectives'];
+const WORKFLOWS = ['news.summarize_story', 'news.compare_perspectives', 'news.review_brief'];
 
 class AiError extends Error {
     constructor(code, message, status = 502) { super(message); this.code = code; this.status = status; }
@@ -29,12 +29,23 @@ function createAi({ config, fetchImpl = globalThis.fetch }) {
     }) : null;
 
     /** sources: [{ id (nsi_…), sources_item_id, headline, url, outlet, authors, published_at, retrieved_at, summary }] in citation order. */
-    async function run(workflow, { topic, sources, tone = null }) {
+    /**
+     * news.review_brief (12-09, News' AI editor) also takes the brief: headline and paragraphs, each paragraph's
+     * citations as indexes into `sources`.
+     */
+    async function run(workflow, { topic, sources, tone = null, headline = null, paragraphs = null }) {
         if (!enabled) throw new AiError('ai.not_configured', 'OpenVibe.AI is not configured (OV_AI_INTERNAL_URL)', 503);
         if (!WORKFLOWS.includes(workflow)) throw new AiError('ai.unknown_workflow', `workflow must be one of ${WORKFLOWS.join(', ')}`, 422);
         const input = {
             ...(topic ? { topic: String(topic).slice(0, 300) } : {}),
             ...(tone && workflow === 'news.summarize_story' ? { tone } : {}),
+            ...(workflow === 'news.review_brief' ? {
+                ...(headline ? { headline: String(headline).slice(0, 300) } : {}),
+                paragraphs: (Array.isArray(paragraphs) ? paragraphs : []).slice(0, 30).map((p) => ({
+                    text: String(p.text || '').slice(0, 4000),
+                    citations: (Array.isArray(p.citations) ? p.citations : []).filter((n) => Number.isInteger(n) && n >= 0 && n < 50).slice(0, 50),
+                })),
+            } : {}),
             sources: sources.slice(0, 50).map((s) => ({
                 source_type: 'news.article', source_id: s.sources_item_id, title: s.headline, ...(s.url ? { url: s.url } : {}),
                 ...(s.authors && s.authors.length ? { author: s.authors.join(', ').slice(0, 200) } : {}),
