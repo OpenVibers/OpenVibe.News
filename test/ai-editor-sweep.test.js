@@ -70,6 +70,29 @@ const noindexMeta = (html) => /<meta name="robots" content="noindex/.test(html);
             assert.strictEqual(t.ai.requests.length, before);
         });
 
+        await check('a rejected brief is written again on the next sweep, twice at most; then it waits for a person', async () => {
+            const brief = async () => (await t.ctx.briefs.get(clusterId)).brief;
+            const rewrite = run({ headline: 'Europa Clipper is on its way', summary: 'NASA launched Europa Clipper toward Jupiter.', key_points: [{ text: 'It reaches Jupiter in 2030.', citations: [1] }], timeline: [], citations: [0], gaps: [] });
+            const reject = verdict({ decision: 'rejected', note: 'Still wrong.', problems: [{ text: 'A claim.', citations: [0] }] });
+            // The rejection above (one so far for this story): the cluster has not changed, the sweep writes it again.
+            t.clock.advance(60_000);
+            t.ai.setNext(rewrite);
+            const before = (await brief()).created_at;
+            assert.strictEqual(await t.ctx.briefs.sweep(), 1, 'rewritten after the first rejection');
+            assert.notStrictEqual((await brief()).created_at, before, 'a new text');
+            t.ai.setNext(reject);
+            assert.strictEqual(await t.ctx.briefs.editorSweep(), 1, 'and reviewed again');
+            t.clock.advance(60_000);
+            t.ai.setNext(rewrite);
+            assert.strictEqual(await t.ctx.briefs.sweep(), 1, 'rewritten after the second');
+            t.ai.setNext(reject);
+            assert.strictEqual(await t.ctx.briefs.editorSweep(), 1);
+            t.clock.advance(60_000);
+            const requests = t.ai.requests.length;
+            assert.strictEqual(await t.ctx.briefs.sweep(), 0, 'three rejections: it waits for a person');
+            assert.strictEqual(t.ai.requests.length, requests, 'and AI is not asked');
+        });
+
         await check('the briefs list, the wire and a topic with wire on it are indexed, the topic in its sitemap', async () => {
             assert.ok(!noindexMeta((await t.get('/briefs')).text), '/briefs');
             assert.ok(!noindexMeta((await t.get('/wire')).text), '/wire');
