@@ -176,6 +176,8 @@ async function startSources({ network }) {
 
 async function startAi({ network }) {
     let next = null;   // { status, run } the next POST /api/v1/runs answers with
+    let reads = null;  // (id, n) => run: what GET /api/v1/runs/:id answers (a run still going, read again); n counts reads
+    let readCount = 0;
     const requests = [];
     const srv = await listen((req, raw, json) => {
         const token = String(req.headers.authorization || '').slice(7);
@@ -186,9 +188,11 @@ async function startAi({ network }) {
             if (!next) return json(503, { code: 'ai.unavailable' });
             return json(next.status || 201, { run: next.run });
         }
+        const read = /^\/api\/v1\/runs\/([^/?]+)$/.exec(req.url);
+        if (read && req.method === 'GET' && reads) return json(200, { run: reads(decodeURIComponent(read[1]), ++readCount) });
         return json(404, { code: 'route.not_found' });
     });
-    return { ...srv, requests, setNext: (v) => { next = v; } };
+    return { ...srv, requests, setNext: (v) => { next = v; }, setReads: (fn) => { reads = fn; readCount = 0; }, reads: () => readCount };
 }
 
 async function startCommunity({ network }) {

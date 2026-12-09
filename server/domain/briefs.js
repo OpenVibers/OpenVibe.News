@@ -188,7 +188,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     }
 
     /** Make (or remake) one brief. Throws the AI client's error when the run fails; makes nothing without cited text. */
-    async function make(clusterId, { kind = 'summary', tone = 'neutral' } = {}) {
+    async function make(clusterId, { kind = 'summary', tone = 'neutral', followMs = null } = {}) {
         if (!ai || !ai.enabled) throw Object.assign(new Error('OpenVibe.AI is not configured on this server'), { code: 'ai.not_configured', status: 503 });
         if (!KINDS.includes(kind) || !TONES.includes(tone)) throw Object.assign(new Error('kind or tone not known'), { code: 'brief.invalid', status: 422 });
         const cluster = await q.cluster.get(clusterId);
@@ -200,7 +200,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         if (kind === 'summary' && outlets.size < MIN_OUTLETS) throw Object.assign(new Error(`Only ${outlets.size === 1 ? 'one outlet has' : `${outlets.size} outlets have`} reported this; a summary needs ${MIN_OUTLETS}`), { code: 'brief.too_few_outlets', status: 422 });
         if (kind === 'perspectives' && outlets.size < 2) throw Object.assign(new Error('Comparing how outlets frame it needs two outlets or more'), { code: 'brief.one_outlet', status: 422 });
         const workflow = kind === 'perspectives' ? 'news.compare_perspectives' : 'news.summarize_story';
-        const result = await ai.run(workflow, { topic: cluster.label, tone: kind === 'summary' ? tone : null, sources: reports.map(asSource) });
+        const result = await ai.run(workflow, { topic: cluster.label, tone: kind === 'summary' ? tone : null, sources: reports.map(asSource), followMs });
         const ids = reports.map((r) => r.id);
         const draft = draftFromOutput(workflow, result.output, ids);
         if (!draft.paragraphs.length) throw Object.assign(new Error('The AI run returned no cited text; no brief was made'), { code: 'brief.nothing_cited', status: 422 });
