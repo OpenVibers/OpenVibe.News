@@ -7,6 +7,7 @@
  */
 const ssr = require('openvibe-publishing/ssr');
 const kit = require('openvibe-shared/kit');
+const ovServe = require('openvibe-shared/serve');
 const { time, httpHref } = require('./pages');
 
 const { html: h, raw } = ssr;
@@ -60,7 +61,7 @@ function reportsOnlyPage({ cluster, reports, outlets, minOutlets }) {
 }
 
 /** /briefs/:id */
-function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake, notice = null, enough = true, minOutlets = 2, review = null, reviews = null }) {
+function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake, notice = null, enough = true, minOutlets = 2, review = null, reviews = null, url = null }) {
     const outlets = [...new Set(reports.map((r) => r.outlet))];
     if (!enough) return reportsOnlyPage({ cluster, reports, outlets, minOutlets });
     // Two kinds of approval can stand behind a brief: a person's and the AI editor's. Each is named.
@@ -80,7 +81,7 @@ function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake
     const persp = perspectives && !perspectives.stub ? perspectives : null;
     return String(h`<header class="site-header"><p class="eyebrow"><span class="badge badge-ai">AI brief</span> from ${coverage(reports, outlets)}</p>
 <h1>${shown && shown.headline ? shown.headline : cluster.label}</h1>
-<p class="meta">${reviewed ? raw(reviewed) : ''}${AI_NOTE}</p></header>
+<p class="meta">${reviewed ? raw(reviewed) : ''}${AI_NOTE}</p>${url ? h`<p class="story-share"><button data-ov-save data-site="openvibe.news" data-kind="brief" data-id="${String(cluster.id)}" data-title="${shown && shown.headline ? shown.headline : cluster.label}" data-url="${url}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script></p>` : ''}</header>
 ${notice ? h`<p class="notice">${notice}</p>` : ''}
 ${tabs}
 <section class="brief" aria-label="The brief">
