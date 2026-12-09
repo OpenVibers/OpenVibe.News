@@ -14,6 +14,16 @@ const TONES = [['brief', 'In brief'], ['neutral', 'Summary'], ['explained', 'Exp
 
 const AI_NOTE = 'Written by OpenVibe.AI from the reports listed below, not by an editor. Each paragraph links the reports it rests on; read them before relying on it.';
 
+/**
+ * What a story is called where a person reads it: its newest report's headline. The cluster's label (its top extracted
+ * names, lower-cased and joined, "arathusa · hayley ovell") is an index for matching reports, not a headline (12-08).
+ */
+function storyName(cluster, reports) {
+    const lead = (reports || []).find((r) => r && String(r.headline || '').trim());
+    if (lead) return String(lead.headline).trim();
+    return String((cluster && cluster.label) || 'A story').split(' · ').map((w) => w.replace(/(^|\s)\S/g, (c) => c.toUpperCase())).join(', ');
+}
+
 function sourceTable(reports) {
     return h`<table class="sources brief-sources"><thead><tr><th>#</th><th>Report</th><th>Outlet</th><th>Date</th></tr></thead><tbody>
 ${reports.map((r, i) => h`<tr id="source-${i + 1}"><td>${i + 1}</td><td>${httpHref(r.canonical_url) ? h`<a href="${httpHref(r.canonical_url)}" rel="noopener nofollow" target="_blank">${r.headline}</a>` : r.headline}${r.summary ? h`<p class="source-summary">${r.summary}</p>` : ''}</td><td>${r.outlet}</td><td>${time(r.published_at ? Date.parse(r.published_at) : null)}</td></tr>`)}
@@ -43,7 +53,7 @@ const coverage = (reports, outlets) => `${plural(reports.length, 'report')} by $
  */
 function reportsOnlyPage({ cluster, reports, outlets, minOutlets }) {
     return String(h`<header class="site-header"><p class="eyebrow"><span class="badge badge-reports">Reports</span> ${coverage(reports, outlets)}</p>
-<h1>${cluster.label}</h1>
+<h1>${storyName(cluster, reports)}</h1>
 <p class="meta brief-held">No AI summary: ${outlets.length === 1 ? 'only one outlet has' : `only ${outlets.length} outlets have`} reported this, and we write one only once ${minOutlets} independent outlets have. Until then, here is what was reported, as each outlet put it.</p></header>
 <section aria-labelledby="reports-h"><h2 id="reports-h">The reports</h2>${sourceTable(reports)}</section>
 <p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>`);
@@ -97,9 +107,9 @@ ${briefs.length ? h`<ol class="story-list">${briefs.map((b) => h`<li class="stor
 function livePage({ clusters, briefIds, breaking }) {
     return String(h`<header class="site-header"><h1>Live <span class="live-dot" aria-hidden="true"></span></h1><p class="lede">The newest reports from the sources OpenVibe.News follows, as they arrive. This page refreshes itself every minute. <span class="badge badge-breaking">Breaking</span> marks a subject three or more reports covered in the last two hours.</p></header>
 ${clusters.length ? h`<ol class="wire-list wide live-list">${clusters.map((c) => h`<li class="wire-cluster${breaking.has(c.id) ? ' is-breaking' : ''}">
-<p class="wire-lead">${breaking.has(c.id) ? h`<span class="badge badge-breaking">Breaking</span> ` : ''}<strong>${c.label}</strong>${briefIds.has(c.id) ? h` · <a href="/briefs/${c.id}">AI brief</a>` : ''}</p>
-<ul class="wire-items">${c.items.slice(0, 5).map((i) => h`<li>${httpHref(i.url) ? h`<a href="${httpHref(i.url)}" rel="nofollow noopener" target="_blank">${i.headline}</a>` : i.headline} <span class="meta">${i.outlet} · ${time(i.published_at ? Date.parse(i.published_at) : null)}</span></li>`)}</ul></li>`)}</ol>`
+<p class="wire-lead">${breaking.has(c.id) ? h`<span class="badge badge-breaking">Breaking</span> ` : ''}<strong>${c.items[0] && httpHref(c.items[0].url) ? h`<a href="${httpHref(c.items[0].url)}" rel="nofollow noopener" target="_blank">${c.items[0].headline}</a>` : storyName(c, c.items)}</strong>${c.items[0] ? h` <span class="meta">${c.items[0].outlet}</span>` : ''}${briefIds.has(c.id) ? h` · <a href="/briefs/${c.id}">AI brief</a>` : ''}</p>
+<ul class="wire-items">${c.items.slice(1, 5).map((i) => h`<li>${httpHref(i.url) ? h`<a href="${httpHref(i.url)}" rel="nofollow noopener" target="_blank">${i.headline}</a>` : i.headline} <span class="meta">${i.outlet} · ${time(i.published_at ? Date.parse(i.published_at) : null)}</span></li>`)}</ul></li>`)}</ol>`
         : raw(kit.empty({ icon: 'live', title: 'Nothing new from the sources yet', text: 'New reports appear here as the sources publish them.', action: { href: '/wire', label: 'Read the wire', icon: 'list' } }))}`);
 }
 
-module.exports = { briefPage, briefsIndex, livePage, AI_NOTE, TONES };
+module.exports = { briefPage, briefsIndex, livePage, storyName, AI_NOTE, TONES };
