@@ -10,10 +10,15 @@
 function createWorker({ config, ingest, outbox, briefs = null, log = console }) {
     let timer = null;
     let briefTimer = null;
+    let briefBusy = false;   // a tick that follows slow runs may outlast the interval: the next one waits its turn
 
     /** AI briefs for the busiest recent clusters (server/domain/briefs.js); a failure waits for the next tick. */
     async function briefTick() {
-        if (!briefs) return 0;
+        if (!briefs || briefBusy) return 0;
+        briefBusy = true;
+        try { return await briefWork(); } finally { briefBusy = false; }
+    }
+    async function briefWork() {
         let made = 0;
         try { made = await briefs.sweep(); } catch (err) { log.error('[News] brief tick failed:', err.message); }
         // Then the AI editor reviews what is waiting (domain/briefs.js editorSweep): an approval indexes a brief.

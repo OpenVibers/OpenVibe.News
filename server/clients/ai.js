@@ -17,6 +17,9 @@ const { serviceAuth } = require('openvibe-contracts');
 
 const WORKFLOWS = ['news.summarize_story', 'news.compare_perspectives', 'news.review_brief'];
 
+const TERMINAL = new Set(['succeeded', 'cached', 'failed', 'cancelled']);   // OpenVibe.AI's server/runs.js
+const DONE = new Set(['succeeded', 'cached']);
+
 class AiError extends Error {
     constructor(code, message, status = 502) { super(message); this.code = code; this.status = status; }
 }
@@ -33,7 +36,8 @@ function createAi({ config, fetchImpl = globalThis.fetch }) {
      * news.review_brief (12-09, News' AI editor) also takes the brief: headline and paragraphs, each paragraph's
      * citations as indexes into `sources`.
      */
-    async function run(workflow, { topic, sources, tone = null, headline = null, paragraphs = null }) {
+    // followMs: how long to keep reading a run that is still going (default config.ai.followMs; 0 for a reader waiting).
+    async function run(workflow, { topic, sources, tone = null, headline = null, paragraphs = null, followMs = null }) {
         if (!enabled) throw new AiError('ai.not_configured', 'OpenVibe.AI is not configured (OV_AI_INTERNAL_URL)', 503);
         if (!WORKFLOWS.includes(workflow)) throw new AiError('ai.unknown_workflow', `workflow must be one of ${WORKFLOWS.join(', ')}`, 422);
         const input = {
@@ -67,8 +71,22 @@ function createAi({ config, fetchImpl = globalThis.fetch }) {
         }
         const body = await res.json().catch(() => null);
         if (!res.ok && res.status !== 202) throw new AiError(`ai.http_${res.status}`, `OpenVibe.AI answered ${res.status}${body && body.code ? ` (${body.code})` : ''}`);
-        const r = body && body.run;
-        if (!r || r.status !== 'succeeded' || !r.output || typeof r.output !== 'object') {
+        let r = body && body.run;
+        // A run still going when the wait ends (a background run on a slow tier) is read again until it ends, for at most
+        // followMs (12-09: summaries and reviews were lost as ai.no_result while AI went on to finish them).
+        const deadline = Date.now() + (followMs == null ? config.ai.followMs || 0 : followMs);
+        while (r && r.id && !TERMINAL.has(r.status) && Date.now() < deadline) {
+            await new Promise((ok) => setTimeout(ok, config.ai.pollMs || 5000));
+            try {
+                const g = await fetchImpl(`${config.ai.internalUrl}/api/v1/runs/${encodeURIComponent(r.id)}`, {
+                    headers: { Accept: 'application/json', ...(await tokens.authHeaders()) }, signal: AbortSignal.timeout(15000),
+                });
+                const gb = g.ok ? await g.json().catch(() => null) : null;
+                if (gb && gb.run) r = gb.run;
+            } catch { /* AI blinked: the next read, until the deadline */ }
+        }
+        // 'cached' is AI's answer from an identical earlier run: as good as a new one.
+        if (!r || !DONE.has(r.status) || !r.output || typeof r.output !== 'object') {
             throw new AiError('ai.no_result', `The ${workflow} run did not finish with a result (${r ? r.status : 'no run'}); no draft was made`);
         }
         return {

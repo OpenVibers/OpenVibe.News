@@ -251,7 +251,7 @@ function createPublicRoutes(ctx) {
         if (runs.hour >= RUNS_AN_HOUR) return res.redirect(303, `${back}failed=${encodeURIComponent('Many briefs were asked for this hour. Try again later.')}`);
         runs.hour += 1;
         try {
-            await briefs.make(id, { kind, tone });
+            await briefs.make(id, { kind, tone, followMs: 0 });   // a reader waits for one answer, never minutes
         } catch (err) {
             return res.redirect(303, `${back}failed=${encodeURIComponent(err.status === 422 ? err.message : 'OpenVibe.AI could not write it just now. Try again in a few minutes.')}`);
         }

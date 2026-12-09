@@ -105,6 +105,10 @@ function load(env = process.env) {
         ai: {
             internalUrl: trim(env.OV_AI_INTERNAL_URL || ''),
             waitMs: int(env.NEWS_AI_WAIT_MS, 30000),
+            // 12-09: a background run (the sweep's summaries, the AI editor's reviews) may take up to AI's 180 s on a
+            // Flex tier; past waitMs the client reads the run again every pollMs until it ends, for at most followMs.
+            followMs: int(env.NEWS_AI_FOLLOW_MS, 210000),
+            pollMs: Math.max(250, int(env.NEWS_AI_POLL_MS, 5000)),
         },
 
         // OpenVibe.Events: the outbox relay runs only when EVENTS_URL and the client secret are set;
