@@ -178,6 +178,6 @@ body.news-home .page { max-width: 1120px; }
 table.sources td { overflow-wrap: anywhere; }
 @media (max-width: 480px) { table.brief-sources { display: block; max-width: 100%; overflow-x: auto; } }
 /* Design rule 201: the intro is one line on a computer, at most two on a phone. */
-@media (max-width: 640px) { .lede, .wire-lead { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } }
+/* Intros are never clamped on a phone: they wrap (design rule never-hide-content; UI notes 274 and 153, 12-09). */
 /* Design rule 201 (the owner, 11-14): a page starts within 12 px of the bar, 8 px on a phone. */
 @media (max-width: 640px) { .page { padding-top: 8px; } }
