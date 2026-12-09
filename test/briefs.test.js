@@ -94,6 +94,14 @@ const SAME = { 'sec-fetch-site': 'same-origin' };
             assert.strictEqual(r.status, 200);
             assert.strictEqual(r.headers.get('refresh'), '60');
             assert.ok(r.text.includes(`/briefs/${clusterId}`) && r.text.includes('noindex'));
+            // 12-08 (Codex's UI #17): a story leads with its newest report's headline, never the cluster's index label
+            const c = await t.db().prepare('SELECT label FROM news_story_clusters WHERE id = ?').get(clusterId);
+            const lead = /<p class="wire-lead">(?:<span class="badge badge-breaking">Breaking<\/span> )?<strong>(?:<a [^>]+>)?([^<]+)/.exec(r.text);
+            assert.ok(lead, 'a lead line');
+            assert.notStrictEqual(lead[1].trim(), c.label, 'the headline, not the label');
+            const { storyName } = require('../server/render/briefs');
+            assert.strictEqual(storyName({ label: 'arathusa · hayley ovell' }, [{ headline: '  Rare frog found  ' }]), 'Rare frog found');
+            assert.strictEqual(storyName({ label: 'arathusa · hayley ovell' }, []), 'Arathusa, Hayley Ovell');
             const home = await t.get('/');
             assert.ok(home.text.includes('href="/live"') && home.text.includes('href="/briefs"'), 'in the navigation');
         });

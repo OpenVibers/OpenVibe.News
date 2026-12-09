@@ -229,7 +229,7 @@ function createPublicRoutes(ctx) {
             ? seo.evaluate({ state: 'published', visibility: 'public', canonicalUrl: canonical, wordCount: 0 }, { policy: { minWords: 0 }, now: store.now() })
             : noindex(`/briefs/${id}`);
         send(req, res, 200, {
-            title: got.enough ? `${got.brief && got.brief.headline ? got.brief.headline : got.cluster.label} (AI brief)` : `${got.cluster.label} (reports)`,
+            title: got.enough ? `${got.brief && got.brief.headline ? got.brief.headline : require('../render/briefs').storyName(got.cluster, got.reports)} (AI brief)` : `${require('../render/briefs').storyName(got.cluster, got.reports)} (reports)`,
             description: got.enough ? 'An AI summary of the reports on this subject, every paragraph linked to its reports.' : 'The reports on this subject so far. Too few outlets have covered it for an AI summary.',
             decision, canonical, localStyles: ['css/briefs.css'],
             body: briefPages.briefPage({ ...got, tone, perspectives: persp ? persp.brief : null, canMake: canMake(), notice, review: reviewed ? review : null, reviews }),
