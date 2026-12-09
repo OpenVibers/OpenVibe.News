@@ -32,6 +32,9 @@ const SWEEP_PER_TICK = 6;
 // News' own AI editor (12-09): briefs it reviews on each tick. Nothing reviewed the first 152, so none was indexed.
 const EDITOR_PER_TICK = 8;
 const EDITOR_PRINCIPAL = 'svc:news.ai-editor';
+// A brief the AI editor rejected is written again, at most this many times for the same story (12-09: a rejected
+// brief otherwise stayed out of search until a person reviewed it). A person's decision is never overridden.
+const REMAKES_AFTER_REJECTION = 2;
 const SWEEP_WINDOW_MS = 72 * 3_600_000;
 
 const parse = (v, d) => { try { return typeof v === 'string' ? JSON.parse(v) : (v == null ? d : v); } catch { return d; } };
@@ -49,6 +52,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
                 gaps = excluded.gaps, run_id = excluded.run_id, model = excluded.model, stub = excluded.stub, item_count = excluded.item_count,
                 cluster_updated_at = excluded.cluster_updated_at, created_at = excluded.created_at`),
         reviewLatest: db.prepare('SELECT * FROM news_brief_reviews WHERE cluster_id = ? AND kind = ? AND tone = ? ORDER BY id DESC LIMIT 1'),
+        editorRejections: db.prepare("SELECT count(*)::int AS n FROM news_brief_reviews WHERE cluster_id = ? AND kind = 'summary' AND tone = 'neutral' AND reviewer_kind = 'ai_editor' AND decision = 'rejected'"),
         reviewByKind: db.prepare('SELECT DISTINCT ON (reviewer_kind) * FROM news_brief_reviews WHERE cluster_id = ? AND kind = ? AND tone = ? ORDER BY reviewer_kind, id DESC'),
         reviewInsert: db.prepare(`INSERT INTO news_brief_reviews (cluster_id, kind, tone, brief_created_at, reviewer, reviewer_kind, decision, note, reviewed_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
@@ -209,6 +213,21 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         return get(cluster.id, { kind, tone });
     }
 
+    /**
+     * Whether a current brief is written again because the AI editor rejected this exact text (and no person has
+     * decided it): at most REMAKES_AFTER_REJECTION times a story, so a story the model keeps getting wrong waits for a
+     * person instead of spending runs. The new text is reviewed again on the editor's next pass.
+     */
+    async function rewriteAfterRejection(clusterId, row) {
+        if (!row || row.stub) return false;
+        const kinds = await reviewsOf(clusterId);
+        const forThisText = (r) => Boolean(r && Number(r.briefCreatedAt) === Number(row.created_at));
+        if (forThisText(kinds.person)) return false;
+        if (!forThisText(kinds.ai_editor) || kinds.ai_editor.decision !== 'rejected') return false;
+        const n = await q.editorRejections.get(clusterId);
+        return Number(n && n.n) <= REMAKES_AFTER_REJECTION;
+    }
+
     /** The sweep: neutral summaries for the busiest recent clusters that have none, or a stale one. */
     async function sweep({ limit = SWEEP_PER_TICK } = {}) {
         if (!ai || !ai.enabled) return 0;
@@ -217,7 +236,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         for (const c of await q.due.all(cutoff, store.now() - SWEEP_WINDOW_MS, MIN_REPORTS, MIN_OUTLETS)) {
             if (made >= limit) break;
             const row = await q.get.get(c.id, 'summary', 'neutral');
-            if (fresh(row, c, Number(c.n))) continue;
+            if (fresh(row, c, Number(c.n)) && !await rewriteAfterRejection(c.id, row)) continue;
             try { await make(c.id, { kind: 'summary', tone: 'neutral' }); made += 1; } catch (err) {
                 (log.warn || log.log)(`[News] brief for ${c.id}: ${err.code || err.message}`);
                 if (String(err.code || '').startsWith('ai.')) break;   // AI is down or refusing: try again next tick
