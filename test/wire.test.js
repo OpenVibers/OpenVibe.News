@@ -2,7 +2,7 @@
 /**
  * The wire (GET /wire, and "From the wire" on the front page): what the sources report, grouped by cluster, with each
  * outlet's own headline and link, labelled as not written by News. A report removed upstream leaves it; a javascript:
- * link never becomes one; the page is not indexed but its links are followed; the front page still says no story is
+ * link never becomes one; the page is indexed and its links followed (12-09: every page crawlable); the front page still says no story is
  * published, and points at the wire.
  */
 const assert = require('assert');
@@ -18,14 +18,15 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
     await t.pull();
 
     try {
-        await check('the wire lists every cluster with the outlets’ own headlines and links, labelled, not indexed', async () => {
+        await check('the wire lists every cluster with the outlets’ own headlines and links, labelled, indexed (12-09)', async () => {
             const r = await t.get('/wire');
             assert.strictEqual(r.status, 200);
             [A, B, C].forEach((u) => assert.ok(r.text.includes(u), u));
             assert.ok(r.text.includes('Local bakery wins regional sourdough prize'));
             assert.ok(r.text.includes('Nothing here is written by OpenVibe.News'));
             assert.ok(!r.text.includes('href="javascript:'), 'never a javascript: link');
-            assert.match(r.headers.get('x-robots-tag') || '', /noindex, follow/);
+            assert.doesNotMatch(r.headers.get('x-robots-tag') || '', /noindex/, 'the wire is in search (the owner, 12-09: hide no page)');
+            assert.doesNotMatch(r.text, /<meta name="robots" content="noindex/);
             assert.match(r.headers.get('cache-control') || '', /public/);
         });
 
