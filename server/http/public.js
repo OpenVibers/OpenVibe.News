@@ -232,7 +232,7 @@ function createPublicRoutes(ctx) {
             title: got.enough ? `${got.brief && got.brief.headline ? got.brief.headline : require('../render/briefs').storyName(got.cluster, got.reports)} (AI brief)` : `${require('../render/briefs').storyName(got.cluster, got.reports)} (reports)`,
             description: got.enough ? 'An AI summary of the reports on this subject, every paragraph linked to its reports.' : 'The reports on this subject so far. Too few outlets have covered it for an AI summary.',
             decision, canonical, localStyles: ['css/briefs.css'],
-            body: briefPages.briefPage({ ...got, tone, perspectives: persp ? persp.brief : null, canMake: canMake(), notice, review: reviewed ? review : null, reviews }),
+            body: briefPages.briefPage({ ...got, tone, perspectives: persp ? persp.brief : null, canMake: canMake(), notice, review: reviewed ? review : null, reviews, url: publication.abs(`/briefs/${id}`) }),
         }, { cacheable: !notice && (reviewed || !got.brief) });
     }));
 
