@@ -256,7 +256,17 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         if (!got || !got.brief || got.brief.stub || !got.enough || !got.fresh || !got.brief.paragraphs.length) return null;
         const at = new Map(got.reports.map((r, i) => [r.id, i]));
         const paragraphs = got.brief.paragraphs.map((p) => ({ text: p.text, citations: (p.sources || []).map((id) => at.get(id)).filter(Number.isInteger) }));
-        const result = await ai.run('news.review_brief', { topic: got.cluster.label, headline: got.brief.headline, paragraphs, sources: got.reports.map(asSource) });
+        let result;
+        try {
+            result = await ai.run('news.review_brief', { topic: got.cluster.label, headline: got.brief.headline, paragraphs, sources: got.reports.map(asSource) });
+        } catch (err) {
+            // 12-13: a policy refusal is final (one brief was refused 540 times since 12-09, a tick at a time: OpenVibe.AI's
+            // floor reads a news story about a sexual assault case as the content itself). It is recorded as the editor's
+            // rejection, which waits for a person in /admin/review like any other, and it is not asked again.
+            if (!/^policy\./.test(String(err && err.code || ''))) throw err;
+            const why = `OpenVibe's AI editor would not review this brief (${String(err.code)}${err.message ? `: ${String(err.message).slice(0, 200)}` : ''}). A person reviews it.`;
+            return reviewShape(await q.reviewInsert.get(String(clusterId), 'summary', 'neutral', Number(got.brief.created_at), EDITOR_PRINCIPAL, reviewKind.AI_EDITOR, 'rejected', why, store.now()));
+        }
         if (result.stub) return null;
         const out = result.output || {};
         const problems = (Array.isArray(out.problems) ? out.problems : []).filter((p) => p && String(p.text || '').trim());

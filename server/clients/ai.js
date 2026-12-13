@@ -86,6 +86,12 @@ function createAi({ config, fetchImpl = globalThis.fetch }) {
             } catch { /* AI blinked: the next read, until the deadline */ }
         }
         // 'cached' is AI's answer from an identical earlier run: as good as a new one.
+        // 12-13: a run that failed says why (its own code: policy.floor_refused, provider.unavailable …), never only
+        // ai.no_result: the AI editor took every failure for "AI is down" and stopped its sweep at the one brief AI refuses,
+        // so no other brief was reviewed from 12-09.
+        if (r && r.status === 'failed' && r.error && r.error.code) {
+            throw new AiError(String(r.error.code).slice(0, 80), `The ${workflow} run failed: ${String(r.error.detail || r.error.message || r.error.code).slice(0, 300)}`, 422);
+        }
         if (!r || !DONE.has(r.status) || !r.output || typeof r.output !== 'object') {
             throw new AiError('ai.no_result', `The ${workflow} run did not finish with a result (${r ? r.status : 'no run'}); no draft was made`);
         }
