@@ -75,9 +75,11 @@ function createPublicRoutes(ctx) {
     }
 
     function messagePage(req, res, status, heading, text, action) {
-        send(req, res, status, { title: heading, decision: pageDecision(req.path, { indexable: false }), body: pages.message({ heading, text, action }) });
+        send(req, res, status, { title: heading, decision: pageDecision(req.path, { indexable: false }), styles: ['kit.css'], body: pages.message({ heading, text, action, status }) });
     }
-    const notFound = (req, res) => messagePage(req, res, 404, 'Not found', 'There is nothing at this address.', { href: '/', label: 'OpenVibe.News' });
+    const notFound = (req, res) => send(req, res, 404, { title: 'Page not found', decision: pageDecision(req.path, { indexable: false }), styles: ['kit.css'],
+        body: pages.message({ status: 404, heading: 'Page not found', text: 'There is nothing at this address on OpenVibe.News. The link may be old or mistyped, or the story was taken down.',
+            action: { href: '/', label: 'Front page', icon: 'home' }, more: [{ href: '/wire', label: 'The wire', icon: 'list' }, { href: '/topics', label: 'Topics', icon: 'compass' }] }) });
 
     // At most page 1000: a far page is a far OFFSET scan on a public route (past the last page answers 404 anyway).
     const pageNumber = (req) => { const n = parseInt(req.query.page, 10); return Number.isInteger(n) && n > 0 ? Math.min(n, 1000) : 1; };
