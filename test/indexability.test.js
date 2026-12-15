@@ -124,6 +124,7 @@ async function storyOn(t, headline, items) {
     await check('the sitemap index leads to the site\'s own pages, not only to stories', async () => {
         assert.match((await t.get('/sitemap.xml')).text, /<loc>https:\/\/openvibe\.news\/sitemaps\/pages\.xml<\/loc>/);
         assert.match((await t.get('/sitemaps/pages.xml')).text, /<loc>https:\/\/openvibe\.news\/<\/loc>/, 'a site with content indexes its front page');
+        assert.match((await t.get('/sitemaps/pages.xml')).text, /<loc>https:\/\/openvibe\.news\/briefs<\/loc>/, 'the list of briefs (12-15)');
     });
     await t.close();
 
