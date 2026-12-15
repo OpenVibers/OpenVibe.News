@@ -8,7 +8,7 @@
  *   GET /llms-full.txt          the same orientation plus one section per indexable story, each with
  *                               the editor's opening summary (never the source's full article text)
  *   GET /sitemap.xml            sitemap index over the three sections below
- *   GET /sitemaps/pages.xml     the site's own pages: front page, topics index, update log
+ *   GET /sitemaps/pages.xml     the site's own pages: front page, topics index, the wire, the briefs, update log
  *   GET /sitemaps/stories.xml   published, INDEXABLE stories only (the gate decides: retracted,
  *                               unsupported, AI-unreviewed and noindex stories never appear);
  *                               lastmod = the story's latest publication time
@@ -126,6 +126,10 @@ function createDiscoveryRoutes(ctx) {
         return [
             page('/', { empty: total === 0 && !wire.length && !stats.week, lastmod: newestTopic }),
             page('/topics', { lastmod: newestTopic }),
+            // 12-15 (the owner: "anything not offered to search engines is offered"): the wire and the list of briefs
+            // are indexed by their own pages (server/http/public.js) and were in no sitemap.
+            page('/wire', { empty: !wire.length }),
+            page('/briefs'),
             page('/updates'),
         ];
     }
