@@ -31,16 +31,22 @@ const MATCHERS = Object.fromEntries(Object.entries(RULES).map(([slug, r]) => [sl
     words: r.words.map((w) => ({ w, re: new RegExp(`(?:^|[^a-z0-9])${escape(w)}(?:[^a-z0-9]|$)`, 'i') })),
 }]));
 
+// Without the label, a topic's words must run through the cluster, not appear once somewhere in it (12-16, UI note
+// #1317: a 20-report UK statement to the UN Security Council on youth and peace led Business, two business words having
+// turned up among its twelve headlines): two different words, and at least two headlines and a third of those read.
 function topicsFor({ label = '', headlines = [], sources = [] } = {}) {
     const lab = String(label || '');
-    const all = `${lab}\n${headlines.slice(0, 12).join('\n')}`;
+    const read = headlines.slice(0, 12).map(String);
+    const all = `${lab}\n${read.join('\n')}`;
     const out = [];
     for (const [slug, m] of Object.entries(MATCHERS)) {
         if (sources.some((s) => m.sources.has(s))) { out.push(slug); continue; }
         if (m.words.some(({ re }) => re.test(lab))) { out.push(slug); continue; }
         let hits = 0;
         for (const { re } of m.words) { if (re.test(all) && ++hits >= 2) break; }
-        if (hits >= 2) out.push(slug);
+        if (hits < 2) continue;
+        const carrying = read.filter((h) => m.words.some(({ re }) => re.test(h))).length;
+        if (carrying >= 2 && carrying * 3 >= read.length) out.push(slug);
     }
     return out;
 }
