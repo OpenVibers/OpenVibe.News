@@ -52,6 +52,13 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
             assert.deepStrictEqual(topicsFor({ label: 'recall', headlines: [], sources: ['fda-food-recalls'] }), ['health']);
             assert.deepStrictEqual(topicsFor({ label: 'bakery · prize', headlines: ['Local bakery wins regional sourdough prize'] }), [], 'one stray word places nothing');
             assert.deepStrictEqual(topicsFor({ label: 'minister', headlines: ['New tariffs on steel', 'Trade talks resume as inflation eases'] }), ['business'], 'two different words across the headlines');
+            // 12-16 (UI note #1317): a UN statement on youth and peace, twelve headlines read, two business words in two of
+            // them, led Business. The words must run through a third of the headlines read.
+            const un = ['UK statement at the UN Security Council: youth, peace and security'].concat(Array.from({ length: 9 }, (_, i) => `Youth participation in peace processes, statement ${i + 1}`),
+                'Statement notes the economic cost of conflict', 'Statement welcomes trade envoy remarks');
+            assert.ok(!topicsFor({ label: 'youth · peace · security council', headlines: un }).includes('business'), 'two stray words in a large cluster place no topic');
+            const biz = ['Rates held as inflation eases', 'Markets rise on jobs data', 'Tariff talks resume', 'Retail sales beat forecasts'].concat(Array.from({ length: 8 }, (_, i) => `Statement ${i + 1}`));
+            assert.ok(topicsFor({ label: 'week in review', headlines: biz }).includes('business'), 'words through a third of the headlines still place it');
             const space = await t.get('/topics/space');
             assert.strictEqual(space.status, 200);
             assert.ok(space.text.includes('From the wire on Space'));
