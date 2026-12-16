@@ -156,7 +156,8 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         const cluster = { terms: {}, entities: {} };
         for (const w of pool[0].sig.terms) cluster.terms[w] = 1;
         for (const w of pool[0].sig.entities) cluster.entities[w] = 1;
-        assert.strictEqual(compare(pool[1].sig, cluster, 1).joins, true, 'without the pool, the boilerplate joins two different statements');
+        // 12-16 (UI note #1489): "council" is an office word, never counted, so these two stay apart even without the pool.
+        assert.strictEqual(compare(pool[1].sig, cluster, 1).joins, false, 'office words alone keep two different statements apart');
         assert.strictEqual(compare(pool[1].sig, cluster, 1, common).joins, false, 'with it, they stay apart');
     });
 
