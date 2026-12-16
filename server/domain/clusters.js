@@ -84,6 +84,14 @@ function itemTime(item) {
 const coreMin = (n) => Math.ceil((Math.max(1, n) + 1) / 3);
 
 /**
+ * Offices and the nouns every government announcement carries, never what makes two reports one story (12-16, UI note
+ * #1489: a GOV.UK Parole Board reappointment took in "Scott Smith appointed to the UK Sport Board" on "board, member,
+ * secretary, state" and the U.S. Justice Department's marijuana registrations on "general, justice, state").
+ */
+const OFFICE_WORDS = new Set(['secretary', 'state', 'general', 'board', 'member', 'members', 'department', 'ministry', 'minister',
+    'office', 'government', 'committee', 'council', 'justice', 'deputy', 'chair', 'chief', 'director', 'agency', 'announces', 'announced']);
+
+/**
  * Match an item's signature against a cluster's core (n = its reports), leaving out the `common` words.
  * → { sharedEntities, sharedTerms, score, joins, coreMin }
  */
@@ -91,7 +99,7 @@ function compare(sig, cluster, n = 1, common = null) {
     const ce = typeof cluster.entities === 'string' ? parse(cluster.entities, {}) : cluster.entities || {};
     const ct = typeof cluster.terms === 'string' ? parse(cluster.terms, {}) : cluster.terms || {};
     const min = coreMin(n);
-    const counts = (w) => !(common && common.has(w));
+    const counts = (w) => !OFFICE_WORDS.has(w) && !(common && common.has(w));
     const sharedEntities = sig.entities.filter((e) => (ce[e] || 0) >= min && counts(e));
     const sharedTerms = sig.terms.filter((t) => (ct[t] || 0) >= min && counts(t));
     const score = 2 * sharedEntities.length + sharedTerms.length;
@@ -480,4 +488,4 @@ function createClusters({ store, config, outbox }) {
     return api;
 }
 
-module.exports = { createClusters, signature, compare, coreMin, commonWords, itemTime, labelOf, tidyLabel, distinctNames };
+module.exports = { OFFICE_WORDS, createClusters, signature, compare, coreMin, commonWords, itemTime, labelOf, tidyLabel, distinctNames };
