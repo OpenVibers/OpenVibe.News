@@ -69,7 +69,9 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         r = await t.api(`/stories/${story.id}/publish`, { json: { revision: rev } });
         assert.strictEqual(r.status, 200, r.text);
         const page = await t.get(`/stories/${story.slug}`);
-        assert.match(page.text, /<strong>AI-generated\.<\/strong> AI-generated from the story’s source items by workflow news.summarize_story v1, reviewed by a person\./);
+        // One sentence, no internal workflow id (openvibe-publishing 1.9.0; UI note #1340 on the Blog, the same notice here).
+        assert.match(page.text, /<p class="disclosure" role="note">AI-generated from the story’s source items, reviewed by a person\.<\/p>/);
+        assert.doesNotMatch(page.text, /by workflow|news\.summarize_story/, 'no internal workflow id in the words');
         assert.match(page.text, /<meta name="robots" content="index, follow">/);
         const doc = (await t.events('news.index_document.upserted')).pop().payload;
         assert.strictEqual(doc.authorship, 'ai_generated');
@@ -90,7 +92,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         r = await t.api(`/stories/${story.id}/publish`, { json: { revision: n } });
         assert.strictEqual(r.status, 200, r.text);
         const page = await t.get(`/stories/${story.slug}`);
-        assert.match(page.text, /Written with AI assistance\..*Reviewed by a person\./);
+        assert.match(page.text, /Written by a person with AI assistance.*Reviewed by a person\./);   // the notice is one sentence (1.9.0)
     });
 
     await check('the AI seam: a run becomes a draft; uncited claims are dropped as gaps; only stored fields are sent', async () => {
