@@ -59,6 +59,9 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
             assert.ok(!topicsFor({ label: 'youth · peace · security council', headlines: un }).includes('business'), 'two stray words in a large cluster place no topic');
             const biz = ['Rates held as inflation eases', 'Markets rise on jobs data', 'Tariff talks resume', 'Retail sales beat forecasts'].concat(Array.from({ length: 8 }, (_, i) => `Statement ${i + 1}`));
             assert.ok(topicsFor({ label: 'week in review', headlines: biz }).includes('business'), 'words through a third of the headlines still place it');
+            // 12-16 (UI note #1362): financial crime is not information security; online fraud and phishing are.
+            assert.ok(!topicsFor({ label: 'mortgage fraud · sentenced', headlines: ['Man sentenced for mortgage fraud', 'Tax fraud scheme leader jailed'] }).includes('security'), 'tax and mortgage fraud are not Security');
+            assert.ok(topicsFor({ label: 'online fraud · phishing', headlines: ['Phishing campaign targets bank customers'] }).includes('security'), 'online fraud and phishing are');
             const space = await t.get('/topics/space');
             assert.strictEqual(space.status, 200);
             assert.ok(space.text.includes('From the wire on Space'));
