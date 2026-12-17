@@ -38,6 +38,19 @@ function createDiscoveryRoutes(ctx) {
     const router = express.Router();
     const { db } = store;
     const abs = (p) => seo.canonicalUrl(config.baseUrl, p);
+    const commandLine = () => {
+        const u = String(config.baseUrl).replace(/\/+$/, '');
+        return `## Command line
+
+Public topics, stories, JSON feed and Markdown with curl and jq:
+
+\`\`\`sh
+curl -fsS "${u}/api/v1/topics" | jq '.topics | map(.slug)'
+curl -fsS "${u}/api/v1/stories?limit=5" | jq '.stories | map({headline, state})'
+curl -fsS "${u}/feed.json" | jq '.items | map(.title)'
+curl -fsS -H "Accept: text/markdown" "${u}/" | head -20
+\`\`\``;
+    };
 
     async function storyEntries() {
         // Revisions in one query, whatever the number of stories (no N+1).
@@ -79,7 +92,7 @@ function createDiscoveryRoutes(ctx) {
     });
 
     router.get('/llms.txt', (_req, res) => {
-        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(sharedSeo.llmsTxt({
+        const llms = sharedSeo.llmsTxt({
             name: 'OpenVibe.News',
             summary: SITE_SUMMARY,
             details: SITE_DETAILS,
@@ -89,6 +102,12 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'Start here', links: [
                     { title: 'Latest stories', url: abs('/') },
                     { title: 'Topics', url: abs('/topics') },
+                ] },
+                { title: 'API and agents', links: [
+                    { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'the public News API' },
+                    { title: 'Agent descriptor', url: abs('/.well-known/agent.json'), note: 'API, OpenAPI, MCP and policy' },
+                    { title: 'MCP servers', url: abs('/.well-known/mcp.json'), note: 'the OpenVibe network MCP server' },
+                    { title: 'The OpenVibe network for agents', url: 'https://openvibe.network/agents', note: 'every site and tool, MCP tools and CLI recipes' },
                 ] },
             ],
             optional: [
@@ -100,7 +119,11 @@ function createDiscoveryRoutes(ctx) {
                 { title: 'Per topic', url: abs('/topics'), note: 'each topic has /topics/<slug>/feed.xml, atom.xml and feed.json' },
                 { title: 'Full text for language models', url: abs('/llms-full.txt') },
             ],
-        }));
+        });
+        const body = llms.includes('\n## Optional\n')
+            ? llms.replace('\n## Optional\n', `\n${commandLine()}\n\n## Optional\n`)
+            : `${llms}\n${commandLine()}`;
+        res.type('text/plain').set('Cache-Control', cache.htmlHeaders({ maxAge: 3600 })).send(body);
     });
 
     /**
@@ -147,6 +170,8 @@ function createDiscoveryRoutes(ctx) {
             base: config.baseUrl,
             maxBytes: 512 * 1024,
             sections: [
+                // Recipes first so the 512 KiB truncation drops pages, never the command line.
+                { title: 'Command line', pages: [{ title: 'curl and jq recipes', url: abs('/llms.txt'), text: commandLine().replace(/^## Command line\n\n/, '') }] },
                 { title: 'How OpenVibe.News works', url: abs('/'), body: SITE_DETAILS },
                 {
                     title: 'Pages',
