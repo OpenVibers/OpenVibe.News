@@ -256,8 +256,8 @@ async function createApp(opts = {}) {
             render: require('./agent-pages').createAgentPages({ router: publicRoutes.router, host: new URL(config.baseUrl).hostname }).renderPublicPage,
         });
         app.use((req, res, next) => {
-            // The manifest exactly: the rest of /.well-known/ (security.txt) belongs to the app.
-            if (req.path === '/.well-known/agent.json') return agentRouter(req, res, next);
+            // The manifest and MCP card exactly: the rest of /.well-known/ (security.txt) belongs to the app.
+            if (['/.well-known/agent.json', '/.well-known/mcp.json', '/.well-known/mcp'].includes(req.path)) return agentRouter(req, res, next);
             if (String(req.path || '').endsWith('.md') || (req.query && req.query.format === 'markdown')
                 || req.accepts(['html', 'text/markdown']) === 'text/markdown') return agentRouter(req, res, next);
             return next();
