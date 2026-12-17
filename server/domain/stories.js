@@ -587,7 +587,7 @@ function createStories({ store, config, publication, clusters, outbox, ai = null
          * oldest first, with the gate's reasons and the review path.
          */
         async pendingReviews() {
-            const rows = await db.prepare(`SELECT * FROM news_stories WHERE state IN ('draft', 'published') ORDER BY created_at, id LIMIT 1000`).all();
+            const rows = await db.prepare(`SELECT * FROM news_stories WHERE state = 'published' ORDER BY created_at, id LIMIT 1000`).all();
             const items = [];
             for (const story of rows) {
                 const head = await store.revisions.head(story.id);
@@ -599,6 +599,7 @@ function createStories({ store, config, publication, clusters, outbox, ai = null
                 if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it
                 const ai = kinds.ai_editor;
                 const decision = await publication.decide(story, rev, { state: story.state });
+                if (decision && decision.indexable) continue;
                 items.push({
                     site: 'news', kind: 'news_story', id: story.id,
                     title: rev.fields.headline || story.working_headline || story.slug,
