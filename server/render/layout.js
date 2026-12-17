@@ -73,7 +73,7 @@ function renderPage(o) {
     // This site's own account links live in the shared navbar's account menu (the page's account
     // bar below is only for visitors without JavaScript).
     if (signedIn) nav.menu = { before: (o.editor ? [{ label: 'Editor desk', href: '/edit', icon: 'pencil' }] : []) };
-    const footer = { service: 'news', variant: 'auto', path: o.path, mount: '#ov-footer', brandName: SITE_NAME, updates: '/updates' };   // full on the front page only (Shared 4.19)
+    const footer = { service: 'news', variant: 'auto', path: o.path, mount: '#ov-footer', brandName: SITE_NAME, updates: '/updates', links: [{ heading: 'OpenVibe.News', items: [{ name: 'News', url: '/' }, { name: 'Topics', url: '/topics' }, { name: 'Wire', url: '/wire' }, { name: 'Developer API & llms.txt', url: '/llms.txt' }, { name: 'Source code', url: 'https://github.com/OpenVibers/OpenVibe.News' }] }] };   // full on the front page only (Shared 4.19)
     const account = signedIn
         ? `${o.editor ? '<a href="/edit">Editor desk</a> · ' : ''}<a href="/auth/logout?next=${loginNext}">Sign out</a>`
         : `<a href="/auth/login?next=${loginNext}">Sign in with OpenVibe</a>`;
@@ -94,6 +94,7 @@ function renderPage(o) {
         url: o.url,
         type: o.type || 'website',
         image: o.image,
+        imageAlt: o.imageAlt,
         author: o.author,
         jsonLd: o.jsonLd,
         feeds: o.feeds,

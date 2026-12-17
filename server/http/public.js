@@ -29,6 +29,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { renderPage } = require('../render/layout');
 const pages = require('../render/pages');
 const briefPages = require('../render/briefs');
+const { socialCard } = require('../render/og-card');
 const access = require('../domain/access');
 const { csrfToken, checkCsrf } = require('../auth/forms');
 const cache = require('openvibe-shared/cache-policy');
@@ -234,8 +235,10 @@ function createPublicRoutes(ctx) {
         const decision = reviewed
             ? seo.evaluate({ state: 'published', visibility: 'public', canonicalUrl: canonical, wordCount: 0 }, { policy: { minWords: 0 }, now: store.now() })
             : noindex(`/briefs/${id}`);
+        const briefTitle = got.enough ? `${got.brief && got.brief.headline ? got.brief.headline : briefPages.storyName(got.cluster, got.reports)} (AI brief)` : `${briefPages.storyName(got.cluster, got.reports)} (reports)`;
         send(req, res, 200, {
-            title: got.enough ? `${got.brief && got.brief.headline ? got.brief.headline : require('../render/briefs').storyName(got.cluster, got.reports)} (AI brief)` : `${require('../render/briefs').storyName(got.cluster, got.reports)} (reports)`,
+            title: briefTitle,
+            image: `${config.baseUrl}/social/briefs/${id}.svg`, imageAlt: briefTitle.replace(/ \((?:AI brief|reports)\)$/, ''),
             description: got.enough ? 'An AI summary of the reports on this subject, every paragraph linked to its reports.' : 'The reports on this subject so far. Too few outlets have covered it for an AI summary.',
             decision, canonical, localStyles: ['css/briefs.css'],
             body: briefPages.briefPage({ ...got, tone, perspectives: persp ? persp.brief : null, canMake: canMake(), notice, review: reviewed ? review : null, reviews, url: publication.abs(`/briefs/${id}`) }),
@@ -345,6 +348,7 @@ function createPublicRoutes(ctx) {
             title: m.retraction ? `Retracted: ${m.headline}` : m.headline,
             description: m.paragraphs[0] ? m.paragraphs[0].text.slice(0, 200) : undefined,
             decision, canonical: m.url, type: 'article',
+            image: preview ? undefined : `${config.baseUrl}/social${publication.storyPath(story)}.svg`, imageAlt: m.headline,
             author: m.authors.length ? m.authors.map((a) => a.name).join(', ') : undefined,
             published: m.first_published_at, modified: m.updated_at,
             styles: ['kit.css'],
@@ -431,6 +435,25 @@ function createPublicRoutes(ctx) {
             return messagePage(req, res, err.status === 429 ? 429 : 502, 'Comment not posted', `OpenVibe.Community did not accept the comment: ${err.message}`, { href: path, label: 'Back to the story' });
         }
         return res.redirect(303, `${path}#comments`);
+    }));
+
+    // Headline-specific social cards (SVG) for stories and briefs without a lead image: every page previews differently.
+    const sendCard = (res, title, kind) => res.type('image/svg+xml').set('Cache-Control', 'public, max-age=300').send(socialCard({ title, kind }));
+    router.get(/^\/social\/stories\/([a-z0-9-]+)\.svg$/, wrap(async (req, res) => {
+        const story = await stories.bySlug(req.params[0]);
+        if (!story || !story.published_revision || !['published', 'retracted'].includes(story.state)) return notFound(req, res);
+        // The card is public and cached: only a story an anonymous reader may see may name its headline.
+        if (sharing && !await sharing.canView(null, story.id).catch(() => false)) return notFound(req, res);
+        const m = await reading.storyModel(story);
+        if (!m) return notFound(req, res);
+        return sendCard(res, m.headline, 'Story');
+    }));
+    router.get(/^\/social\/briefs\/(clu_[0-9A-HJKMNP-TV-Z]{26})\.svg$/, wrap(async (req, res) => {
+        const id = req.params[0];
+        const got = briefs ? await briefs.get(id, { kind: 'summary', tone: 'neutral' }) : null;
+        if (!got || !got.reports.length) return notFound(req, res);
+        const title = got.enough ? (got.brief && !got.brief.stub && got.brief.headline ? got.brief.headline : briefPages.storyName(got.cluster, got.reports)) : briefPages.storyName(got.cluster, got.reports);
+        return sendCard(res, title, got.enough ? 'AI brief' : 'Reports');
     }));
 
     return { router, renderStory, notFound, messagePage, pageDecision, send };
