@@ -45,7 +45,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
     });
 
     let rev;
-    await check('an AI draft is an AI-generated revision that cannot be published before a person reviews it', async () => {
+    await check('an AI delivery is a draft; an authorized editor can publish eligible text without a separate review', async () => {
         const r = await t.get(`/api/v1/stories/${story.id}/revisions`, { as: aiToken, headers: aiHeaders, json: { headline: 'Europa Clipper is on its way to Jupiter', paragraphs, expected_revision: 0, authorship: { workflow: wf } } });
         assert.strictEqual(r.status, 201, r.text);
         rev = r.json().revision;
@@ -53,10 +53,19 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.strictEqual(head.authorship.mode, 'ai');
         assert.strictEqual(head.authorship.workflow.id, 'news.summarize_story');
         assert.deepStrictEqual(head.authorship.authors, [], 'never attributed to a person');
-        assert.ok(r.json().story.publishable.some((p) => p.code === 'story.review_required'));
+        assert.ok(!r.json().story.publishable.some((p) => p.code === 'story.review_required'));
+        assert.strictEqual((await t.get(`/stories/${story.slug}`)).status, 404);
+        const denied = await t.get(`/api/v1/stories/${story.id}/publish`, { as: aiToken, headers: aiHeaders, json: { revision: rev } });
+        assert.strictEqual(denied.status, 403, 'the draft token cannot publish');
         const pub = await t.api(`/stories/${story.id}/publish`, { json: { revision: rev } });
-        assert.strictEqual(pub.status, 409);
-        assert.strictEqual(pub.json().code, 'story.review_required');
+        assert.strictEqual(pub.status, 200, pub.text);
+        const publicPage = await t.get(`/stories/${story.slug}`);
+        assert.match(publicPage.text, /<meta name="robots" content="index, follow">/);
+        assert.match(publicPage.text, /AI-generated[^<]*not yet reviewed by a person/);
+        const rejected = await t.api(`/stories/${story.id}/reviews`, { json: { revision: rev, decision: 'rejected' } });
+        assert.strictEqual(rejected.status, 201, rejected.text);
+        assert.ok((await t.events('news.index_document.deleted')).some((event) => event.subject.id === story.id), 'explicit rejection still removes it from Search');
+        assert.strictEqual((await t.api(`/stories/${story.id}/unpublish`, { json: {} })).status, 200);
         const svcReview = await t.get(`/api/v1/stories/${story.id}/reviews`, { as: aiToken, json: { revision: rev, decision: 'approved' } });
         assert.strictEqual(svcReview.status, 403, 'a service cannot review');
         const reader = await t.get(`/api/v1/stories/${story.id}/reviews`, { as: t.network.addUser('reader'), json: { revision: rev, decision: 'approved' } });
@@ -80,7 +89,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.strictEqual(json.authorship.reviewed_by_person, true);
     });
 
-    await check('an editor’s edit of AI text is AI-assisted: it needs its own review before publication', async () => {
+    await check('an editor’s edit of AI text is AI-assisted and does not inherit a review', async () => {
         let r = await t.api(`/stories/${story.id}/revisions`, { json: { body: `${paragraphs[0].text} [1, 2]\n\n${paragraphs[1].text} Arrival is planned for April 2030. [2]`, expected_revision: rev } });
         assert.strictEqual(r.status, 201, r.text);
         const n = r.json().revision;
@@ -136,7 +145,11 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         const head = await t.ctx.store.revisions.head(s3.id);
         assert.strictEqual(head.meta.authorship.stubProvider, true);
         const d = await t.ctx.publication.decide(await t.ctx.stories.get(s3.id), head, { state: 'published' });
-        assert.ok(d.codes.includes('stub_provider') && d.codes.includes('ai_generated_unreviewed'));
+        assert.ok(d.codes.includes('stub_provider'));
+        assert.ok(!d.codes.includes('ai_generated_unreviewed'), 'the stub holds for its own reason');
+        assert.strictEqual(d.indexable, false);
+        const held = await t.api(`/stories/${s3.id}/publish`, { json: { revision: head.number } });
+        assert.strictEqual(held.status, 409, held.text);
         assert.strictEqual((await t.db().prepare('SELECT COUNT(*) AS n FROM news_perspectives WHERE story_id = ?').get(s3.id)).n, 0, 'AI never creates perspective labels');
     });
 
