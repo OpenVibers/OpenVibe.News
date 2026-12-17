@@ -19,6 +19,7 @@
 const express = require('express');
 const seo = require('openvibe-publishing/seo');
 const sharedSeo = require('openvibe-shared/seo');
+const { robotsGreeting } = require('openvibe-shared/agent-hospitality');
 const cache = require('openvibe-shared/cache-policy');
 const { createHome } = require('../domain/home');
 
@@ -65,6 +66,7 @@ curl -fsS -H "Accept: text/markdown" "${u}/" | head -20
 
     router.get('/robots.txt', (_req, res) => {
         const body = [
+            ...robotsGreeting(),
             '# openvibe.news automated-consumer policy: search engines and AI crawlers are welcome to read',
             '# published stories, topic pages, feeds and sitemaps. Every story page has a JSON twin',
             '# (<story URL>.json) with its claims, sources and provenance. The editor desk, clusters,',
