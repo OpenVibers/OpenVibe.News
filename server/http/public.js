@@ -442,6 +442,8 @@ function createPublicRoutes(ctx) {
     router.get(/^\/social\/stories\/([a-z0-9-]+)\.svg$/, wrap(async (req, res) => {
         const story = await stories.bySlug(req.params[0]);
         if (!story || !story.published_revision || !['published', 'retracted'].includes(story.state)) return notFound(req, res);
+        // The card is public and cached: only a story an anonymous reader may see may name its headline.
+        if (sharing && !await sharing.canView(null, story.id).catch(() => false)) return notFound(req, res);
         const m = await reading.storyModel(story);
         if (!m) return notFound(req, res);
         return sendCard(res, m.headline, 'Story');

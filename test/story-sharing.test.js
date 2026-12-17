@@ -56,6 +56,16 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.strictEqual((await t.get(`/api/v1/story/${story.id}/share`, { as: stranger })).status, 404, 'the sheet is the editor’s');
     });
 
+    await check('a narrowed published story has no public headline card', async () => {
+        const story = await make();
+        const pub = await t.api(`/stories/${story.id}/publish`, { json: {} });
+        assert.strictEqual(pub.status, 200, pub.text);
+        await putShare(story.id, { audience: 'people', members: [{ subject: { type: 'user', id: reader.subject }, role: 'viewer' }] });
+        const card = await t.get(`/social/stories/${story.slug}.svg`);
+        assert.strictEqual(card.status, 404, 'the share gate applies to the card');
+        assert.ok(!card.text.includes('The LOOI bridge notes'), 'no headline in the refusal');
+    });
+
     await check('the sheet offers the four audiences; the editor keeps reading the draft either way', async () => {
         const story = await make();
         const sheet = await share(story.id);
