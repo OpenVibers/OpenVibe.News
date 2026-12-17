@@ -44,6 +44,11 @@ const count = (html, re) => (html.match(re) || []).length;
         }
     });
 
+    await check('the home page footer links the developer docs (llms.txt)', async () => {
+        const r = await t.get('/');
+        assert.ok(r.text.includes('/llms.txt'), 'the footer exposes llms.txt');
+    });
+
     await check('/topics names its topics in its description (it said only "Topics on OpenVibe.News.")', async () => {
         const html = (await t.get('/topics')).text;
         const desc = (html.match(/<meta name="description" content="([^"]*)">/) || [])[1] || '';
@@ -77,6 +82,11 @@ const count = (html, re) => (html.match(re) || []).length;
             assert.strictEqual(count(html, /<title>/g), 1, 'exactly one <title>');
             assert.ok(head.includes(`<title>${headline} · OpenVibe.News</title>`), 'the composed title');
             assert.ok(head.includes(`<link rel="canonical" href="https://openvibe.news/stories/${story.slug}">`), 'the canonical');
+            assert.ok(head.includes(`<meta property="og:image" content="https://openvibe.news/social/stories/${story.slug}.svg">`), 'a headline-specific og:image');
+            const card = await t.get(`/social/stories/${story.slug}.svg`);
+            assert.strictEqual(card.status, 200);
+            assert.match(card.headers.get('content-type') || '', /^image\/svg\+xml/);
+            assert.ok(card.text.includes(headline.split(' ').slice(0, 2).join(' ')), 'the card carries the headline');
             assert.strictEqual(count(head, /<meta name="robots"/g), 1, 'one robots meta');
             assert.ok(head.includes(`<meta name="robots" content="${robots}">`), `${story.slug}: robots ${robots} from the decision`);
             assert.ok(count(head, /<script type="application\/ld\+json">/g) >= 1, 'JSON-LD');
