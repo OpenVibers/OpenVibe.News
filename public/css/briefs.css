@@ -17,3 +17,8 @@
 /* A story too few outlets covered: its reports, and why there is no summary (market outcome 4) */
 .badge-reports { background: color-mix(in srgb, var(--text-primary, #e6edf7) 9%, transparent); color: var(--text-secondary, #96a7c2); }
 .brief-held { margin-top: 10px; padding: 10px 14px; border-left: 3px solid var(--warning, #f59e0b); border-radius: 0 10px 10px 0; background: color-mix(in srgb, var(--warning, #f59e0b) 8%, transparent); color: var(--text-secondary, #96a7c2); }
+
+/* Task 99 (12-16): citation and source links reach an accessible touch target (#2257, #2258). */
+.cites { display: inline-flex; flex-wrap: wrap; gap: 2px; vertical-align: middle; }
+.cites a { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 28px; }
+.brief-sources a { display: inline-flex; align-items: center; min-height: 44px; }
