@@ -186,3 +186,9 @@ table.sources td { overflow-wrap: anywhere; }
    (#19, #2098). */
 .topic-list a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; }
 .ovs .ovs-input:focus-visible { outline: 2px solid var(--accent, #3b82f6) !important; outline-offset: 2px !important; border-radius: 6px; }
+
+/* Task 126 (12-16): the mobile Latest AI briefs rail stacks instead of hiding most cards (#2263). */
+@media (max-width: 720px) {
+  .nh-sec .pick--rail .pick-list { display: grid; grid-template-columns: 1fr; overflow: visible; margin: 0; padding: 0; }
+  .nh-sec .pick--rail .pick-list > li { flex: none; scroll-snap-align: none; }
+}
