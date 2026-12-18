@@ -57,8 +57,8 @@ function homeBody(o) {
     const questions = faq(outlets);
     return String(h`${raw(showcase.hero({
         eyebrow: 'OpenVibe.News',
-        title: 'News you can', accent: 'check',
-        lede: 'Every paragraph links the reports it rests on. Read AI briefs that cite every claim, watch reports arrive live, and check any of it yourself. No account needed.',
+        title: 'Read news briefs and live reports,', accent: 'then open the original sources behind each claim.',
+        lede: 'Every paragraph links the reports it rests on, AI briefs cite every claim, and corrections and retractions stay on the record. No account needed.',
         // Two, so they sit side by side on a phone; the topics are a section of their own below.
         actions: [{ label: 'Read the latest', href: '#latest', primary: true }, { label: 'Live', href: '/live' }],
         aside: stats ? { html: statsPanel(stats) } : undefined,
