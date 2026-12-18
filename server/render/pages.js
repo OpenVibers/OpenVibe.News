@@ -22,7 +22,7 @@ const cites = (ns) => h`<sup class="cites">${ns.map((n, i) => h`${i ? ',' : ''}<
 function storyListItem(it, i = null) {
     // On the front page a phone picks one story at a time (the owner's short-pages rule): each story carries the
     // index its chip picks. The index is a number, so it needs no quotes.
-    return h`<li${i == null ? '' : ` data-i=${i}`} class="story-item${it.retracted ? ' retracted' : ''}">
+    return h`<li${i == null ? '' : ` data-i=${i}`} class="story-item${it.retracted ? ' retracted' : ''}" data-ov-view="news:story:${it.story.id}" data-ov-view-site="news">
 <h2 class="story-item-title"><a href="${it.url}">${it.headline}</a>${it.retracted ? h` <span class="badge badge-retracted">Retracted</span>` : ''}</h2>
 <p class="meta">${time(it.published_at)}${it.topic ? h` · <a href="${it.topic.url}">${it.topic.name}</a>` : ''} · ${it.sourceCount} ${it.sourceCount === 1 ? 'source' : 'sources'}${it.outlets.length ? h` (${it.outlets.join(', ')})` : ''}</p>
 ${it.lede ? h`<p class="summary">${it.lede}</p>` : ''}
@@ -60,7 +60,7 @@ function briefsSection(briefs, { lead = false } = {}) {
     if (!briefs.length) return '';
     return String(h`<section class="home-briefs" aria-labelledby="briefs-h">${lead ? '' : h`<h2 id="briefs-h">AI briefs</h2>`}
 <p class="meta"${lead ? raw(' id="briefs-h"') : ''}>What the reports on each subject say, summarized by OpenVibe.AI with every paragraph linked to its reports. Written by AI, not by an editor${lead ? '; stories by editors appear here first when they are published' : ''}.</p>
-<ol class="story-list">${briefs.map((b) => h`<li class="story-item"><h3 class="story-item-title"><a href="/briefs/${b.cluster_id}">${b.headline || b.label}</a> <span class="badge">AI</span></h3>
+<ol class="story-list">${briefs.map((b) => h`<li class="story-item" data-ov-view="news:brief:${b.cluster_id}" data-ov-view-site="news"><h3 class="story-item-title"><a href="/briefs/${b.cluster_id}">${b.headline || b.label}</a> <span class="badge">AI</span></h3>
 <p class="meta">${time(b.window_end)} · from ${b.item_count} reports</p>${b.paragraphs[0] ? h`<p class="summary">${b.paragraphs[0].text.length > 240 ? `${b.paragraphs[0].text.slice(0, 237)}…` : b.paragraphs[0].text}</p>` : ''}</li>`)}</ol>
 <p><a href="/briefs">All AI briefs</a></p></section>`);
 }
@@ -191,7 +191,7 @@ function storyPage(m, { group = 'number', breadcrumbs, jsonUrl, editUrl = null, 
     }
     return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs))}
 <article class="story" data-story-id="${m.story.id}" data-revision="${m.rev.number}">
-<header>
+<header data-ov-view="news:story:${m.story.id}" data-ov-view-site="news">
 ${raw(notices.join(''))}
 <h1>${m.headline}</h1>
 <p class="byline">${m.authors.length ? h`By ${m.authors.map((a) => a.name).join(', ')} · ` : ''}OpenVibe.News${m.first_published_at ? h` · ${time(Date.parse(m.first_published_at))}` : ''}${m.rev.number > 1 && m.first_published_at && Date.parse(m.updated_at) > Date.parse(m.first_published_at) + 60000 ? h` · updated ${time(Date.parse(m.updated_at))}` : ''}${m.topic ? h` · <a href="/topics/${m.topic.slug}">${m.topic.name}</a>` : ''}${m.story.state !== 'published' && m.story.state !== 'retracted' ? h` <span class="badge">${m.story.state}</span>` : ''}</p>

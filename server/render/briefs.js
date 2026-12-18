@@ -53,7 +53,7 @@ const coverage = (reports, outlets) => `${plural(reports.length, 'report')} by $
  * One outlet's three reports are one outlet's account; a summary of it would read as more than it is.
  */
 function reportsOnlyPage({ cluster, reports, outlets, minOutlets }) {
-    return String(h`<header class="site-header"><p class="eyebrow"><span class="badge badge-reports">Reports</span> ${coverage(reports, outlets)}</p>
+    return String(h`<header class="site-header" data-ov-view="news:brief_reports:${cluster.id}" data-ov-view-site="news"><p class="eyebrow"><span class="badge badge-reports">Reports</span> ${coverage(reports, outlets)}</p>
 <h1>${storyName(cluster, reports)}</h1>
 <p class="meta brief-held">No AI summary: ${outlets.length === 1 ? 'only one outlet has' : `only ${outlets.length} outlets have`} reported this, and we write one only once ${minOutlets} independent outlets have. Until then, here is what was reported, as each outlet put it.</p></header>
 <section aria-labelledby="reports-h"><h2 id="reports-h">The reports</h2>${sourceTable(reports)}</section>
@@ -79,7 +79,7 @@ function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake
         ? h`<span class="brief-tone on" aria-current="page">${label}</span>`
         : h`<a class="brief-tone" href="/briefs/${cluster.id}${t === 'neutral' ? '' : `?tone=${t}`}">${label}</a>`))}</nav>`;
     const persp = perspectives && !perspectives.stub ? perspectives : null;
-    return String(h`<header class="site-header"><p class="eyebrow"><span class="badge badge-ai">AI brief</span> from ${coverage(reports, outlets)}</p>
+    return String(h`<header class="site-header"${shown ? h` data-ov-view="news:brief:${cluster.id}" data-ov-view-site="news"` : h` data-ov-view="news:brief_unwritten:${cluster.id}" data-ov-view-site="news"`}><p class="eyebrow"><span class="badge badge-ai">AI brief</span> from ${coverage(reports, outlets)}</p>
 <h1>${shown && shown.headline ? shown.headline : cluster.label}</h1>
 <p class="meta">${reviewed ? raw(reviewed) : ''}${AI_NOTE}</p>${url ? h`<p class="story-share"><button data-ov-save data-site="openvibe.news" data-kind="brief" data-id="${String(cluster.id)}" data-title="${shown && shown.headline ? shown.headline : cluster.label}" data-url="${url}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script></p>` : ''}</header>
 ${notice ? h`<p class="notice">${notice}</p>` : ''}
@@ -99,7 +99,7 @@ ${shown && shown.gaps.length ? h`<details class="brief-gaps"><summary>What the A
 /** /briefs */
 function briefsIndex({ briefs }) {
     return String(h`<header class="site-header"><h1>AI briefs</h1><p class="lede">What the reports on a subject say, summarized by OpenVibe.AI with every paragraph linked to its reports, and labelled as AI. Editors' stories are on <a href="/">the front page</a>.</p></header>
-${briefs.length ? h`<ol class="story-list">${briefs.map((b) => h`<li class="story-item"><h2 class="story-item-title"><a href="/briefs/${b.cluster_id}">${b.headline || b.label}</a> <span class="badge badge-ai">AI</span></h2>
+${briefs.length ? h`<ol class="story-list">${briefs.map((b) => h`<li class="story-item" data-ov-view="news:brief:${b.cluster_id}" data-ov-view-site="news"><h2 class="story-item-title"><a href="/briefs/${b.cluster_id}">${b.headline || b.label}</a> <span class="badge badge-ai">AI</span></h2>
 <p class="meta">${time(b.window_end)} · from ${b.item_count} reports${b.outlets ? ` by ${b.outlets} outlets` : ''}</p>${b.paragraphs[0] ? h`<p class="summary">${b.paragraphs[0].text.slice(0, 280)}${b.paragraphs[0].text.length > 280 ? '…' : ''}</p>` : ''}</li>`)}</ol>`
         : raw(kit.empty({ icon: 'book', title: 'No briefs yet', text: 'One is written once two or more independent outlets have reported a subject.', action: { href: '/live', label: 'See the newest reports', icon: 'live' } }))}`);
 }
