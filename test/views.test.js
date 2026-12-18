@@ -15,4 +15,21 @@ const briefList = String(briefs.briefsIndex({ briefs: [{ cluster_id: 'cluster-9'
 assert.match(briefList, /data-ov-view="news:brief:cluster-9"/, 'a brief card names its own news:brief view');
 assert.match(briefList, /data-ov-view-site="news"/, 'the brief cards identify the site');
 
-console.log('news views: story and brief cards carry news:story / news:brief refs');
+const long = String(pages.storyPage({
+    headline: 'A long story on a phone', url: 'https://openvibe.news/stories/long',
+    story: { id: 'story-42', state: 'published' }, rev: { number: 1 },
+    authors: [], first_published_at: null, updated_at: null, topic: null, disclosure: null,
+    paragraphs: Array.from({ length: 160 }, (_, i) => ({ text: `Paragraph ${i} of a very long reported story.`, supported: true, sources: [] })),
+    timeline: [], perspectives: [], corrections: [], retraction: null, upstream: [], sources: [], outletGroups: [], path: '/stories/long',
+}, { breadcrumbs: [], jsonUrl: '/stories/long.json' }));
+assert.match(long, /<header data-ov-view="news:story:story-42" data-ov-view-site="news">/, 'the compact story header carries the impression ref');
+assert.doesNotMatch(long, /<article[^>]*data-ov-view=/,'the long article itself is not observed');
+const reported = String(briefs.briefPage({ cluster: { id: 'cluster-7', label: 'A subject' }, reports: [{ n: 1, headline: 'A report', outlet: 'Wire', url: 'https://wire.test/a', authors: [], published_at: null, status: 'current' }], brief: null, fresh: true, tone: 'neutral', perspectives: null, canMake: false, enough: false }));
+assert.match(reported, /data-ov-view="news:brief_reports:cluster-7"/);
+assert.doesNotMatch(reported, /data-ov-view="news:brief:cluster-7"/);
+const unwritten = String(briefs.briefPage({ cluster: { id: 'cluster-7', label: 'A subject' }, reports: [], brief: null, fresh: true, tone: 'neutral', perspectives: null, canMake: false, enough: true }));
+assert.match(unwritten, /data-ov-view="news:brief_unwritten:cluster-7"/);
+assert.doesNotMatch(unwritten, /data-ov-view="news:brief:cluster-7"/);
+const published = String(briefs.briefPage({ cluster: { id: 'cluster-7', label: 'A subject' }, reports: [], brief: { headline: 'The written brief', paragraphs: [], gaps: [] }, fresh: true, tone: 'neutral', perspectives: null, canMake: false, enough: true }));
+assert.match(published, /data-ov-view="news:brief:cluster-7"/);
+console.log('news views: story/brief impressions, compact header, and distinct reports/unwritten refs');

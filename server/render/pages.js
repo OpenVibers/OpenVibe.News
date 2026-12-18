@@ -190,8 +190,8 @@ function storyPage(m, { group = 'number', breadcrumbs, jsonUrl, editUrl = null, 
             : h`Source ${u.n ? `[${u.n}]` : ''} (${u.outlet || 'a source'}) changed after publication. Editors are checking whether the text needs a correction.`}</p>`);
     }
     return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs))}
-<article class="story" data-story-id="${m.story.id}" data-revision="${m.rev.number}" data-ov-view="news:story:${m.story.id}" data-ov-view-site="news">
-<header>
+<article class="story" data-story-id="${m.story.id}" data-revision="${m.rev.number}">
+<header data-ov-view="news:story:${m.story.id}" data-ov-view-site="news">
 ${raw(notices.join(''))}
 <h1>${m.headline}</h1>
 <p class="byline">${m.authors.length ? h`By ${m.authors.map((a) => a.name).join(', ')} · ` : ''}OpenVibe.News${m.first_published_at ? h` · ${time(Date.parse(m.first_published_at))}` : ''}${m.rev.number > 1 && m.first_published_at && Date.parse(m.updated_at) > Date.parse(m.first_published_at) + 60000 ? h` · updated ${time(Date.parse(m.updated_at))}` : ''}${m.topic ? h` · <a href="/topics/${m.topic.slug}">${m.topic.name}</a>` : ''}${m.story.state !== 'published' && m.story.state !== 'retracted' ? h` <span class="badge">${m.story.state}</span>` : ''}</p>
