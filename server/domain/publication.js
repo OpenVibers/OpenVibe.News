@@ -41,7 +41,9 @@ function gateAuthorship(rec, review) {
 }
 function canPublish(rec, review) {
     if (rec.mode === 'hybrid' && !reviewKind.approved(review)) return { ok: false, reason: 'ai_assisted_unreviewed' };
-    if (authorship.needsReview(rec) && !reviewKind.approved(review)) return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
+    if (authorship.needsReview(rec, { requireAiReview: review?.decision === 'rejected' }) && !reviewKind.approved(review)) {
+        return { ok: false, reason: rec.stubProvider ? 'stub_provider' : 'ai_generated_unreviewed' };
+    }
     return { ok: true, reason: null };
 }
 /**
@@ -134,8 +136,9 @@ function createPublication({ store, config, outbox, indexnow }) {
             retracted: (state || story.state) === 'retracted',
             noindex: Boolean(story.noindex),
         };
-        if (rec) Object.assign(facts, gateAuthorship(rec, await reviewOf(story, rev)));
-        return seo.evaluate(facts, { policy, now: store.now() });
+        const review = rec ? await reviewOf(story, rev) : null;
+        if (rec) Object.assign(facts, gateAuthorship(rec, review));
+        return seo.evaluate(facts, { policy: review?.decision === 'rejected' ? { ...policy, requireAiReview: true } : policy, now: store.now() });
     }
 
     async function topicOf(story) { return story.topic_id ? await topicById.get(story.topic_id) : null; }

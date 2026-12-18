@@ -132,7 +132,8 @@ Other tables in the same database:
     paragraph, or citing a number not in the source table, is refused.
   - Revisions are immutable with optimistic concurrency (412 on a stale base), diff and preview.
   - Publishing is refused while the revision has no sources (`story.unsourced`), cites a source
-    removed upstream or detached, or is AI-generated or AI-assisted without a person's approval.
+    removed upstream or detached, or is held for stub output or an explicit review rejection.
+    Eligible AI-assisted stories may be published by an authorized editor without a separate review.
   - Timeline entries have a date the source states and one source each. Perspectives are labels
     an editor writes; readers can re-frame the source table by number, outlet or perspective
     (`?group=`), without JavaScript.
@@ -196,7 +197,7 @@ Sitemap entries carry lastmod from each story's latest publication or topic page
 - Robots meta, canonical and `X-Robots-Tag` come from the `openvibe-publishing/seo` gate with
   explicit reasons. News' policy: at least two independent live cited sources
   (`NEWS_MIN_INDEPENDENT_SOURCES`, default 2), at least 40 words; unsupported claims, retraction,
-  an editor's noindex and unreviewed AI output are never indexable.
+  an editor's noindex, stub output and explicitly rejected AI text are not indexable.
 - **Independent sources** (`text.independentSources`): the live Sources items the published
   revision's paragraphs cite, where items count as one source when they share the OpenVibe.Sources
   source (`source_key`: the same feed or registry entry), the publisher's domain of their canonical
@@ -263,7 +264,7 @@ under [Grants the Network must hold](#grants-the-network-must-hold).
 
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- **Packages** (pinned by release tarball): `openvibe-publishing` v1.9.0 (async PostgreSQL stores: revisions,
+- **Packages** (pinned by release tarball): `openvibe-publishing` v1.10.1 (async PostgreSQL stores: revisions,
   citations, authorship, seo (ai-summary and llms-full), index-hooks, ssr, taxonomy slugify, and the shared ingest/publication
   chassis: the Sources client, the change-cursor pull, the signed events consumer and the
   gate → document → outbox glue), `openvibe-contracts` v0.97.0,
@@ -453,5 +454,5 @@ Part of the [OpenVibe network](https://openvibe.network). Built in the open by [
 - openvibe-contracts: v0.467.0
 - openvibe-sdk: v0.219.0
 - openvibe-shared: v4.466.0
-- openvibe-publishing: v1.9.0
+- openvibe-publishing: v1.10.1
 <!-- versions:end -->
