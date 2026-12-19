@@ -26,8 +26,10 @@ const reviewKind = require('./review-kind');
 const { createPublication: createPublicationGlue } = require('openvibe-publishing/publication');
 const { normalize } = require('openvibe-publishing/ingest');
 
+// Publishing defaults to optional AI review; News requires it for both publication and indexing.
+const EDITORIAL_REVIEW = Object.freeze({ requireAiReview: true });
 // minSources counts independent sources; config.indexing.minIndependentSources overrides it.
-const POLICY = Object.freeze({ minWords: 40, requireSources: true, minSources: 2 });
+const POLICY = Object.freeze({ minWords: 40, requireSources: true, minSources: 2, ...EDITORIAL_REVIEW });
 const OWNER = 'news';
 
 /**
@@ -41,7 +43,7 @@ function gateAuthorship(rec, review) {
 }
 function canPublish(rec, review) {
     if (rec.mode === 'hybrid' && !reviewKind.approved(review)) return { ok: false, reason: 'ai_assisted_unreviewed' };
-    if (authorship.needsReview(rec) && !reviewKind.approved(review)) return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
+    if (authorship.needsReview(rec, EDITORIAL_REVIEW) && !reviewKind.approved(review)) return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
     return { ok: true, reason: null };
 }
 /**
