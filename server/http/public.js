@@ -47,6 +47,9 @@ function createPublicRoutes(ctx) {
     const { config, store, stories, publication, reading, topics, viewers, community, discussion, clusters, briefs, sharing } = ctx;
     const homeData = ctx.home || createHome({ store });
     const termsLinker = createTermsLinker({ baseUrl: config.termsUrl || config.networkUrl });
+    // /glossary (plan-link-graph-1218 piece 7) reads the same registry through its own cached client
+    // (server/clients/terms.js): TTL cache, last good entry on a failed refresh, honest 503 with nothing cached.
+    const termsClient = require('../clients/terms').createTermsClient({ networkUrl: config.termsUrl || config.networkUrl });
     const router = express.Router();
     router.use(viewers.middleware({ services: false }));
 
@@ -187,6 +190,19 @@ function createPublicRoutes(ctx) {
         decision: pageDecision('/updates'), canonical: `${config.baseUrl}/updates`,
         body: frame.updatesBody({ service: 'news', siteName: 'OpenVibe.News' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
     }, { cacheable: true }));
+    router.get('/glossary', wrap(async (req, res) => {
+        let data;
+        try { data = await termsClient.list(); }
+        catch { return send(req, res, 503, { title: 'Glossary unavailable', decision: pageDecision('/glossary', { indexable: false }), canonical: `${config.baseUrl}/glossary`, styles: ['kit.css'], body: pages.message({ status: 503, heading: 'Glossary unavailable', text: 'The network term registry could not be read just now. Please try again in a few minutes.' }) }); }
+        const abs = (p) => `${String(config.baseUrl).replace(/\/+$/, '')}${p}`;
+        const jsonLd = [{ '@context': 'https://schema.org', '@type': 'ItemList', name: 'OpenVibe glossary', url: abs('/glossary'), numberOfItems: data.terms.length,
+            itemListElement: data.terms.slice(0, 50).map((term, i) => ({ '@type': 'ListItem', position: i + 1, name: term.label, url: term.url })) }];
+        return send(req, res, 200, {
+            title: 'Glossary', description: 'Every term OpenVibe links to, from the network term registry: sites, concepts, products, services and features.',
+            decision: pageDecision('/glossary'), canonical: abs('/glossary'), styles: ['kit.css'], jsonLd,
+            body: pages.glossaryPage(data),
+        }, { cacheable: true });
+    }));
     router.get('/', wrap(async (req, res) => await listing(req, res, {})));
     // The wire (render/pages.js): what the sources report, grouped, with the outlets' own headlines and links.
     // Indexed since 12-09 (the owner: every page crawlable, none hidden from search), its links followed.
