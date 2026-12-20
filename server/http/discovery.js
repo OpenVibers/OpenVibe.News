@@ -24,7 +24,7 @@ const cache = require('openvibe-shared/cache-policy');
 const { createHome } = require('../domain/home');
 
 // The one-line site summary /llms.txt, /llms-full.txt and the home page all carry.
-const SITE_SUMMARY = 'Source-backed news: AI briefs and editors\' stories where every paragraph cites the reports it rests on, a live wire of what public sources (collected by OpenVibe.Sources) report, and topic pages.';
+const SITE_SUMMARY = 'Latest news, source-backed: AI briefs and editors\' stories where every paragraph cites the reports it rests on, a live wire of what public sources (collected by OpenVibe.Sources) report, and topic pages.';
 
 // What /llms.txt and /llms-full.txt both say about how the publication works.
 const SITE_DETAILS = 'OpenVibe.News is not an automatic headline generator. Each story page lists its sources (headline, outlet, author and date as the source published them, with links), a timeline, editor-assigned perspective groupings and its full correction history. Full article text from sources is never republished; at most a short summary where the source’s terms allow it. AI-assisted drafts are never published or indexed before a person reviews them. Retracted stories stay at their URL with a retraction notice and are noindex. Append .json to any story URL for the same content as data, including every claim’s source numbers and the Sources item ids.';
@@ -102,8 +102,8 @@ curl -fsS -H "Accept: text/markdown" "${u}/" | head -20
             base: config.baseUrl,
             sections: [
                 { title: 'Start here', links: [
-                    { title: 'Latest stories', url: abs('/') },
-                    { title: 'Topics', url: abs('/topics') },
+                    { title: 'Latest stories', url: abs('/'), note: 'the newest source-backed stories, every claim cited' },
+                    { title: 'Topics', url: abs('/topics'), note: 'every topic News follows, with its stories, wire and AI briefs' },
                 ] },
                 { title: 'API and agents', links: [
                     { title: 'OpenAPI 3.1 document', url: abs('/openapi.json'), note: 'the public News API' },

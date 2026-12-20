@@ -82,8 +82,10 @@ function renderPage(o) {
         siteName: SITE_NAME,
         lang: o.lang,
         // The front page's title says what the site is (search results show it); every other page is "<page> · OpenVibe.News".
-        title: o.title ? `${o.title} · ${SITE_NAME}` : o.path === '/' ? `${SITE_NAME}: source-backed news, every claim cited` : SITE_NAME,
-        description: o.description || 'Source-backed news: every claim cites the reports it rests on.',
+        // The site suffix is appended only when the whole title fits the 60-char budget the shared head
+        // enforces: a long story headline keeps its full text instead of a clipped suffix.
+        title: o.title ? (o.title.length + SITE_NAME.length + 3 <= 60 ? `${o.title} · ${SITE_NAME}` : o.title) : o.path === '/' ? `${SITE_NAME}: source-backed news, every claim cited` : SITE_NAME,
+        description: o.description || 'Latest news with sources: every story cites its reports, with timelines, corrections and labelled AI briefs.',
         canonical: o.canonical,
         decision: o.decision,
         // The shell builds the AI summary (seo.pageSummary): summary puts <meta name="ai-summary">
