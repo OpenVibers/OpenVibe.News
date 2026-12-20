@@ -55,6 +55,11 @@ const page = (o) => String(renderPage({ decision, config, viewer: { kind: 'anony
             assert.ok(SITE_SUMMARY.startsWith('Latest news, source-backed'), SITE_SUMMARY);
             assert.ok(llms.text.includes('- [Latest stories](https://openvibe.news/index.md): the newest source-backed stories, every claim cited'), 'Start here Latest stories note is searched');
             assert.ok(llms.text.includes('- [Topics](https://openvibe.news/topics.md): every topic News follows, with its stories, wire and AI briefs'), 'Start here Topics note is searched');
+            const full = await t.get('/llms-full.txt');
+            assert.strictEqual(full.status, 200);
+            assert.ok(full.text.startsWith('# OpenVibe.News'), 'llms-full starts with the site name');
+            assert.ok(full.text.includes(SITE_SUMMARY), 'llms-full carries the new summary verbatim');
+            assert.ok(!full.text.includes('> Source-backed news: AI briefs'), 'llms-full no longer serves the old summary');
         });
     } finally {
         await t.close();
