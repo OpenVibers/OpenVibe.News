@@ -36,6 +36,7 @@ const cache = require('openvibe-shared/cache-policy');
 const { SITE_SUMMARY } = require('./discovery');
 const homePage = require('../render/home');
 const { createHome } = require('../domain/home');
+const { createTermsLinker } = require('../terms-linker');
 
 // The front page in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = 'News you can check: AI briefs and stories where every paragraph links the reports it rests on, a live wire of public sources, and topic pages.';
@@ -45,6 +46,7 @@ const PER_PAGE = 20;
 function createPublicRoutes(ctx) {
     const { config, store, stories, publication, reading, topics, viewers, community, discussion, clusters, briefs, sharing } = ctx;
     const homeData = ctx.home || createHome({ store });
+    const termsLinker = createTermsLinker({ baseUrl: config.termsUrl || config.networkUrl });
     const router = express.Router();
     router.use(viewers.middleware({ services: false }));
 
@@ -344,6 +346,15 @@ function createPublicRoutes(ctx) {
         const cacheable = !preview && story.audience === 'public' && (story.state === 'published' || story.state === 'retracted');
         const comments = preview ? null : await commentsFor(req, story, m.headline);
         const signedIn = req.viewer.kind === 'user' && Boolean(req.viewer.subject);
+        const storyHtml = pages.storyPage(m, {
+            group, breadcrumbs: crumbs, jsonUrl: `${m.path}.json`,
+            editUrl: isEditor ? `/edit/stories/${story.id}` : null,
+            decisionNote: preview ? `preview of revision ${m.rev.number} · ${decision.robots}` : null,
+            comments, signedIn, csrf: signedIn ? csrfToken(config, req.viewer) : '',
+            loginUrl: `/auth/login?next=${encodeURIComponent(m.path)}`,
+        });
+        // Registry terms link in the published body only; a preview reads exactly as written.
+        const body = preview ? storyHtml : await termsLinker.linkStoryBody(storyHtml, { self: m.url });
         send(req, res, 200, {
             title: m.retraction ? `Retracted: ${m.headline}` : m.headline,
             description: m.paragraphs[0] ? m.paragraphs[0].text.slice(0, 200) : undefined,
@@ -354,13 +365,7 @@ function createPublicRoutes(ctx) {
             styles: ['kit.css'],
             feeds: feedsFor('/'),
             jsonLd: preview ? [] : [reading.storyJsonLd(m), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : m.url })))],
-            body: pages.storyPage(m, {
-                group, breadcrumbs: crumbs, jsonUrl: `${m.path}.json`,
-                editUrl: isEditor ? `/edit/stories/${story.id}` : null,
-                decisionNote: preview ? `preview of revision ${m.rev.number} · ${decision.robots}` : null,
-                comments, signedIn, csrf: signedIn ? csrfToken(config, req.viewer) : '',
-                loginUrl: `/auth/login?next=${encodeURIComponent(m.path)}`,
-            }),
+            body,
         }, { cacheable });
     }
 
