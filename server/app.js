@@ -240,6 +240,26 @@ async function createApp(opts = {}) {
         const SHARE_PATH = /^\/api\/v1\/(?:shared-with-me$|share\/people$|[^/]+\/[^/]+\/share(?:\/|$))/;
         app.use((req, res, next) => (SHARE_PATH.test(req.path) ? shareApi(req, res, next) : next()));
     }
+    // The site's own feed list (openvibe-shared/feed-source; plan §10c feed coverage v2): Network's one
+    // reader polls GET /api/v1/feed/public on every open site. The list is the public one (published
+    // stories under the same rules as GET /stories) minus retracted ones: a retraction stays listed on
+    // News itself with its notice, but the network feed does not amplify a withdrawn headline. Mounted
+    // before the /api/v1 router, which answers its own 404 for paths it does not know.
+    {
+        const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
+        app.get(FEED_PATH, createFeedSource({
+            site: 'news', siteName: 'News', origin: 'https://openvibe.news',
+            list: async ({ limit }) => {
+                const { stories: rows } = await stories.listPublished({ limit: limit * 2 });
+                const items = await reading.listItems(rows);
+                return items.filter((i) => !i.retracted).slice(0, limit).map((i) => ({
+                    id: String(i.story.id), type: 'story', kind: 'news',
+                    title: i.headline, text: i.lede, url: publication.abs(i.url),
+                    at: i.published_at == null ? null : new Date(i.published_at).toISOString(),
+                }));
+            },
+        }));
+    }
     app.use('/api/v1', rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false }), createApi(ctx));
 
     // ── Discovery, editor desk, public pages ────────────────
