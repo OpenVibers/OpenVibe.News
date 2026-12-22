@@ -29,6 +29,12 @@ h3 { font-size: 1.1rem; margin: 1.2rem 0 .4rem; }
 .story-body p.unsupported { opacity: .7; }
 sup.cites { font-size: .75rem; margin-left: 2px; }
 sup.cites a { text-decoration: none; }
+/* Touch: each citation number is its own 44 px tap area on a tinted dot (plan card 52); the line keeps its height. */
+@media (pointer: coarse) {
+  sup.cites { display: inline-flex; vertical-align: baseline; margin-block: -14px; gap: 0; font-size: 0; }
+  sup.cites a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; font-size: .75rem;
+    background: radial-gradient(circle closest-side, color-mix(in srgb, var(--accent, #3b82f6) 16%, transparent) 12px, transparent 12.5px); }
+}
 .retraction { border: 2px solid var(--danger, #ef4444); border-radius: 10px; padding: 8px 16px; margin: 12px 0; }
 .retraction h2 { margin-top: .4rem; color: var(--danger-text, var(--danger, #ef4444)); }
 .disclosure { border: 1px solid var(--warning, #f59e0b); border-radius: 8px; padding: 8px 12px; }
