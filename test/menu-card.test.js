@@ -147,5 +147,70 @@ assert.ok(contracts.validate('frame.menu-cards@1', [fromBriefs]).valid);
     assert.strictEqual((await viaBriefs.card()).title, 'Latest AI briefs');
     const storyWins = createMenuCard({ load: async () => [item()], loadBriefs: async () => [brief()], now: () => NOW });
     assert.notStrictEqual((await storyWins.card()).title, 'Latest AI briefs');
-    console.log('menu card: top/latest, contract, public listing, retracted filter, plain text, 5 min cache, CORS last-good card, and AI briefs when no story is published');
+
+    // ── With version() (domain/home.js): a brief resting on a report withdrawn or moved leaves the card at once ──
+    // (plan 201). Cold: built from what is there. Warm: kept only while the state it was built from is unchanged.
+    // Error: the last good card is kept only while that state is known unchanged; otherwise the card is empty.
+    {
+        let state = 'v1';
+        let shown = [brief({ headline: 'HEADLINE RESTING ON WIRE A' })];
+        let failLoad = false;
+        let failVersion = false;
+        let builds = 0;
+        const titles = (c) => c.items.map((i) => i.title);
+        const kept = createMenuCard({
+            load: async () => [],
+            loadBriefs: async () => { builds++; if (failLoad) throw new Error('db down'); return shown; },
+            version: async () => { if (failVersion) throw new Error('db down'); return state; },
+            now: () => NOW,
+        });
+        assert.deepStrictEqual(titles(await kept.card()), ['HEADLINE RESTING ON WIRE A'], 'cold: built');
+        await kept.card();
+        assert.strictEqual(builds, 1, 'warm and unchanged: served from the cache');
+        state = 'v2';   // Wire A's report withdrawn: the brief's headline is held back, its label shown
+        shown = [brief({ headline: null, label: 'EU aid for climate projects' })];
+        assert.deepStrictEqual(titles(await kept.card()), ['EU aid for climate projects'], 'warm, then a report withdrawn: built again at once, inside the ttl');
+        failLoad = true;
+        assert.deepStrictEqual(titles(await kept.card()), ['EU aid for climate projects'], 'a failed build with nothing changed keeps the last good card');
+        failLoad = false;
+        shown = [brief({ headline: 'HEADLINE RESTING ON PAPER B' })];
+        assert.deepStrictEqual(titles(await kept.card()), ['EU aid for climate projects'], 'nothing changed: still the cached card');
+        state = 'v3';   // Paper B's report moved to another story
+        shown = [];
+        failLoad = true;
+        assert.deepStrictEqual(titles(await kept.card()), [], 'changed and the build failed: empty, never the card built before the change');
+        failLoad = false;
+        state = 'v4';
+        shown = [brief({ headline: 'HEADLINE AGAIN' })];
+        assert.deepStrictEqual(titles(await kept.card()), ['HEADLINE AGAIN']);
+        failVersion = true;
+        failLoad = true;
+        assert.deepStrictEqual(titles(await kept.card()), [], 'the state cannot be read and the build failed: empty');
+        failLoad = false;
+        assert.deepStrictEqual(titles(await kept.card()), ['HEADLINE AGAIN'], 'the state cannot be read: built every time, never kept');
+
+        // A build started before a change never replaces the one started after it.
+        let release = null;
+        let entered = null;
+        const inBuild = new Promise((r) => { entered = r; });
+        let first = true;
+        state = 'v5';
+        const racing = createMenuCard({
+            load: async () => [],
+            loadBriefs: async () => {
+                if (first) { first = false; const held = new Promise((r) => { release = r; }); entered(); await held; return [brief({ headline: 'BUILT BEFORE THE WITHDRAWAL' })]; }
+                return [brief({ headline: null, label: 'EU aid for climate projects' })];
+            },
+            version: async () => state,
+            now: () => NOW,
+        });
+        const older = racing.card();
+        await inBuild;
+        state = 'v6';
+        assert.deepStrictEqual(titles(await racing.card()), ['EU aid for climate projects'], 'the build after the change');
+        release();
+        await older;
+        assert.deepStrictEqual(titles(await racing.card()), ['EU aid for climate projects'], 'the older build, finishing last, did not replace it');
+    }
+    console.log('menu card: top/latest, contract, public listing, retracted filter, plain text, 5 min cache, CORS last-good card, AI briefs when no story is published, and a card built again when what it shows changes');
 })().catch((err) => { console.error(err); process.exit(1); });

@@ -123,29 +123,51 @@ function cardFromBriefs(briefs, at = Date.now()) {
 /**
  * The route. `load(at)` returns reading.listItems() rows; `loadBriefs(at)` (optional) returns briefs.latest() rows
  * for when no story is published; `now` is injectable for the test.
+ *
+ * `version()` (optional; domain/home.js version) names the state the card is built from. With it, a kept card is
+ * served only while that state is unchanged: a report withdrawn, moved or corrected changes what a brief on the card
+ * may show (plan 201), so the card is built again at once instead of up to five minutes later. When the build fails,
+ * the last good card is kept only if the state it was built from is known to be unchanged; otherwise the card is served
+ * empty (Network skips it) rather than show what may rest on a withdrawn report. A build started before a change never
+ * replaces one started after it.
  */
-function createMenuCard({ load, loadBriefs = null, now = Date.now } = {}) {
+function createMenuCard({ load, loadBriefs = null, version = null, now = Date.now } = {}) {
     let cached = null;
     let cachedAt = 0;
+    let cachedVersion = null;
+    let cachedSeq = 0;
+    let seq = 0;
     let pending = null;
+    const UNKNOWN = Symbol('unknown');
 
     async function card() {
         const at = now();
-        if (cached && at - cachedAt < CACHE_MS) return cached;
-        if (pending) return pending;
-        pending = (async () => {
+        let v = null;
+        if (version) { try { v = String(await version()); } catch { v = UNKNOWN; } }
+        const unchanged = !version || (v !== UNKNOWN && v === cachedVersion);
+        if (cached && unchanged && at - cachedAt < CACHE_MS) return cached;
+        if (pending && pending.v === v && v !== UNKNOWN) return pending.p;
+        const mine = ++seq;
+        const p = (async () => {
             try {
                 let next = cardFrom(await load(at), at);
                 if (!next.items.length && loadBriefs) next = cardFromBriefs(await loadBriefs(at), at);
+                if (mine < cachedSeq) return cached;   // a build started later already stored its card
                 cached = next;
                 cachedAt = at;
+                cachedVersion = v;
+                cachedSeq = mine;
+                return next;
             } catch {
-                // Keep the last good card rather than publish an empty one on a database hiccup.
-                if (!cached) { cached = cardFrom([], at); cachedAt = at; }
+                // Keep the last good card rather than publish an empty one on a database hiccup, unless what it was
+                // built from has changed or cannot be read (see above).
+                if (!cached || !unchanged) { cached = cardFrom([], at); cachedAt = at; cachedVersion = null; cachedSeq = mine; }
+                return cached;
             }
-            return cached;
-        })().finally(() => { pending = null; });
-        return pending;
+        })();
+        pending = { v, p };
+        p.finally(() => { if (pending && pending.p === p) pending = null; });
+        return p;
     }
 
     async function handler(_req, res) {

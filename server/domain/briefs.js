@@ -36,6 +36,13 @@ const EDITOR_PRINCIPAL = 'svc:news.ai-editor';
 // brief otherwise stayed out of search until a person reviewed it). A person's decision is never overridden.
 const REMAKES_AFTER_REJECTION = 2;
 const SWEEP_WINDOW_MS = 72 * 3_600_000;
+// latest() reads this many briefs at most to fill its list past the ones with nothing grounded left.
+const LATEST_SCAN = 1000;
+// A live report: what a brief may rest on (the same rule as q.reports; `?` is the published_at cutoff).
+const LIVE = (cluster) => `i.cluster_id = ${cluster} AND i.status = 'active' AND i.removed_at IS NULL AND (i.published_at IS NULL OR i.published_at <= ?)`;
+// "id@sources_revision" of each live report, sorted by id: what a brief was written from (migrations/0012_brief_basis.sql).
+const BASIS = (cluster) => `(SELECT COALESCE(string_agg(i.id || '@' || i.sources_revision::text, ',' ORDER BY i.id COLLATE "C"), '') FROM news_source_items i WHERE ${LIVE(cluster)})`;
+const OUTLETS = (cluster) => `(SELECT count(DISTINCT i.outlet) FROM news_source_items i WHERE ${LIVE(cluster)})`;
 
 const parse = (v, d) => { try { return typeof v === 'string' ? JSON.parse(v) : (v == null ? d : v); } catch { return d; } };
 
@@ -46,49 +53,65 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         cluster: db.prepare("SELECT * FROM news_story_clusters WHERE id = ? AND status = 'open'"),
         reports: db.prepare("SELECT * FROM news_source_items WHERE cluster_id = ? AND status = 'active' AND removed_at IS NULL AND (published_at IS NULL OR published_at <= ?) ORDER BY published_at, first_seen_at, seq"),
         get: db.prepare('SELECT * FROM news_cluster_briefs WHERE cluster_id = ? AND kind = ? AND tone = ?'),
-        put: db.prepare(`INSERT INTO news_cluster_briefs (cluster_id, kind, tone, headline, paragraphs, source_ids, gaps, run_id, model, stub, item_count, cluster_updated_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        put: db.prepare(`INSERT INTO news_cluster_briefs (cluster_id, kind, tone, headline, paragraphs, source_ids, gaps, run_id, model, stub, item_count, cluster_updated_at, created_at, source_basis)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (cluster_id, kind, tone) DO UPDATE SET headline = excluded.headline, paragraphs = excluded.paragraphs, source_ids = excluded.source_ids,
                 gaps = excluded.gaps, run_id = excluded.run_id, model = excluded.model, stub = excluded.stub, item_count = excluded.item_count,
-                cluster_updated_at = excluded.cluster_updated_at, created_at = excluded.created_at`),
+                cluster_updated_at = excluded.cluster_updated_at, created_at = excluded.created_at, source_basis = excluded.source_basis`),
+        // The cluster's row, locked until the brief is written: an ingest or a split that changes its reports recomputes
+        // this row in the same transaction, so it waits for the write, or the write waits for it and sees its reports.
+        lock: db.prepare("SELECT id, updated_at FROM news_story_clusters WHERE id = ? AND status = 'open' FOR UPDATE"),
         reviewLatest: db.prepare('SELECT * FROM news_brief_reviews WHERE cluster_id = ? AND kind = ? AND tone = ? ORDER BY id DESC LIMIT 1'),
         editorRejections: db.prepare("SELECT count(*)::int AS n FROM news_brief_reviews WHERE cluster_id = ? AND kind = 'summary' AND tone = 'neutral' AND reviewer_kind = 'ai_editor' AND decision = 'rejected'"),
         reviewByKind: db.prepare('SELECT DISTINCT ON (reviewer_kind) * FROM news_brief_reviews WHERE cluster_id = ? AND kind = ? AND tone = ? ORDER BY reviewer_kind, id DESC'),
         reviewInsert: db.prepare(`INSERT INTO news_brief_reviews (cluster_id, kind, tone, brief_created_at, reviewer, reviewer_kind, decision, note, reviewed_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
-        pending: db.prepare(`SELECT b.*, c.label, c.window_end, c.updated_at AS cluster_updated_at_now,
-                (SELECT count(DISTINCT i.outlet) FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS outlets,
-                (SELECT count(*) FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS item_count_now
+        pending: db.prepare(`SELECT b.*, c.label, c.window_end, c.updated_at AS cluster_updated_at_now, ${OUTLETS('c.id')} AS outlets, ${BASIS('c.id')} AS basis_now
             FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
             WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open'
             ORDER BY b.created_at, b.cluster_id LIMIT 1000`),
-        latest: db.prepare(`SELECT * FROM (SELECT b.*, c.label, c.window_end,
-                (SELECT count(DISTINCT i.outlet) FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS outlets,
-                (SELECT string_agg(i.id, ',') FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS live_ids
+        latest: db.prepare(`SELECT * FROM (SELECT b.*, c.label, c.window_end, ${OUTLETS('c.id')} AS outlets, ${BASIS('c.id')} AS basis_now
               FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
              WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open') x
-            WHERE x.outlets >= ? ORDER BY x.window_end DESC, x.created_at DESC LIMIT ?`),
+            WHERE x.outlets >= ? ORDER BY x.window_end DESC, x.created_at DESC, x.cluster_id LIMIT ? OFFSET ?`),
         // Open clusters active in the window with at least MIN_REPORTS live reports, newest activity first.
-        due: db.prepare(`SELECT c.id, c.updated_at, count(i.id) AS n FROM news_story_clusters c JOIN news_source_items i ON i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL AND (i.published_at IS NULL OR i.published_at <= ?)
+        due: db.prepare(`SELECT c.id, c.updated_at, count(i.id) AS n, string_agg(i.id || '@' || i.sources_revision::text, ',' ORDER BY i.id COLLATE "C") AS basis FROM news_story_clusters c JOIN news_source_items i ON i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL AND (i.published_at IS NULL OR i.published_at <= ?)
             WHERE c.status = 'open' AND c.window_end >= ? GROUP BY c.id, c.updated_at, c.window_end HAVING count(i.id) >= ? AND count(DISTINCT i.outlet) >= ? ORDER BY c.window_end DESC LIMIT 200`),
     };
 
     // A report as the AI client sends it (clients/ai.js run), in citation order.
     const asSource = (r) => ({ id: r.id, sources_item_id: r.sources_item_id, headline: r.headline, url: r.canonical_url, outlet: r.outlet,
         authors: parse(r.authors, []), published_at: r.published_at, retrieved_at: r.retrieved_at, summary: r.summary });
-    const fresh = (row, cluster, n) => Boolean(row && Number(row.item_count) === n && Number(row.cluster_updated_at) === Number(cluster.updated_at));
+    const cutoffNow = () => new Date(store.now() + 24 * 3_600_000).toISOString();
+    /** What a brief rests on: "id@sources_revision" of each live report, sorted by id (the SQL BASIS gives the same). */
+    const basisOf = (reports) => reports.map((r) => `${r.id}@${r.sources_revision}`).sort().join(',');
+    const idsOf = (basis) => String(basis || '').split(',').filter(Boolean).map((x) => x.slice(0, x.lastIndexOf('@')));
+
+    /**
+     * Whether a stored brief is current: written from exactly the cluster's live reports now, each at the revision it
+     * has now, while the cluster was as it is. A report withdrawn, moved to another story, no longer eligible, replaced
+     * by another (the count unchanged) or corrected under the same id makes it stale (plan 201): it is written again,
+     * and an approval of it no longer indexes it. A clock tick is not needed to notice any of these. A brief written
+     * before source_basis was stored compares by its report ids.
+     */
+    function current(row, basis, clusterUpdatedAt) {
+        if (!row || Number(row.cluster_updated_at) !== Number(clusterUpdatedAt)) return false;
+        if (row.source_basis != null) return row.source_basis === basis;
+        const ids = idsOf(basis);
+        const was = parse(row.source_ids, []).map(String).sort();
+        return Number(row.item_count) === ids.length && was.join(',') === ids.join(',');
+    }
 
     /** The stored brief, and whether it still matches its cluster. */
     async function get(clusterId, { kind = 'summary', tone = 'neutral' } = {}) {
         const cluster = await q.cluster.get(clusterId);
         if (!cluster) return null;
-        const cutoff = new Date(store.now() + 24 * 3_600_000).toISOString();
-        const reports = await q.reports.all(cluster.id, cutoff);
+        const reports = await q.reports.all(cluster.id, cutoffNow());
         const row = await q.get.get(cluster.id, kind, tone);
         const outlets = new Set(reports.map((r) => r.outlet)).size;
         const brief = row ? ground(shape(row), new Set(reports.map((r) => r.id))) : null;
         // A brief citing a report that is gone is not current, whatever the counts say: an old approval no longer holds.
-        return { cluster, reports, brief, fresh: fresh(row, cluster, reports.length) && !(brief && brief.withdrawn), outlets, enough: outlets >= MIN_OUTLETS, minOutlets: MIN_OUTLETS };
+        return { cluster, reports, brief, fresh: current(row, basisOf(reports), cluster.updated_at) && !(brief && brief.withdrawn), outlets, enough: outlets >= MIN_OUTLETS, minOutlets: MIN_OUTLETS };
     }
 
     function shape(row) {
@@ -168,9 +191,10 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
      */
     async function pendingReviews() {
         const items = [];
-        for (const row of await q.pending.all()) {
+        const cutoff = cutoffNow();
+        for (const row of await q.pending.all(cutoff, cutoff)) {
             if (Number(row.outlets) < MIN_OUTLETS) continue;
-            if (Number(row.item_count) !== Number(row.item_count_now) || Number(row.cluster_updated_at) !== Number(row.cluster_updated_at_now)) continue;
+            if (!current(row, row.basis_now, row.cluster_updated_at_now)) continue;
             const brief = shape(row);
             const kinds = await reviewsOf(row.cluster_id);
             const forThisText = (r) => Boolean(r && Number(r.briefCreatedAt) === Number(brief.created_at));
@@ -196,9 +220,10 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     /** Reviewed briefs that still match their review, newest review first, for the sitemap. */
     async function reviewed(limit = 1000) {
         const out = [];
-        for (const row of await q.pending.all()) {
+        const cutoff = cutoffNow();
+        for (const row of await q.pending.all(cutoff, cutoff)) {
             if (Number(row.outlets) < MIN_OUTLETS) continue;
-            if (Number(row.item_count) !== Number(row.item_count_now) || Number(row.cluster_updated_at) !== Number(row.cluster_updated_at_now)) continue;
+            if (!current(row, row.basis_now, row.cluster_updated_at_now)) continue;
             const brief = shape(row);
             const review = await reviewOf(row.cluster_id);
             if (!isApproved(brief, review)) continue;
@@ -214,8 +239,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         if (!KINDS.includes(kind) || !TONES.includes(tone)) throw Object.assign(new Error('kind or tone not known'), { code: 'brief.invalid', status: 422 });
         const cluster = await q.cluster.get(clusterId);
         if (!cluster) throw Object.assign(new Error('No such cluster'), { code: 'cluster.not_found', status: 404 });
-        const cutoff = new Date(store.now() + 24 * 3_600_000).toISOString();
-        const reports = await q.reports.all(cluster.id, cutoff);
+        const reports = await q.reports.all(cluster.id, cutoffNow());
         if (!reports.length) throw Object.assign(new Error('This cluster has no live reports'), { code: 'brief.no_reports', status: 422 });
         const outlets = new Set(reports.map((r) => r.outlet));
         if (kind === 'summary' && outlets.size < MIN_OUTLETS) throw Object.assign(new Error(`Only ${outlets.size === 1 ? 'one outlet has' : `${outlets.size} outlets have`} reported this; a summary needs ${MIN_OUTLETS}`), { code: 'brief.too_few_outlets', status: 422 });
@@ -225,8 +249,21 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         const ids = reports.map((r) => r.id);
         const draft = draftFromOutput(workflow, result.output, ids);
         if (!draft.paragraphs.length) throw Object.assign(new Error('The AI run returned no cited text; no brief was made'), { code: 'brief.nothing_cited', status: 422 });
-        await q.put.run(cluster.id, kind, tone, draft.headline, JSON.stringify(draft.paragraphs), JSON.stringify(ids), JSON.stringify(draft.gaps),
-            result.runId, (result.workflow && result.workflow.model) || null, Boolean(result.stub), reports.length, Number(cluster.updated_at), store.now());
+        // Stored only if the reports are still the ones the run was given (plan 201): a run that started before a report
+        // was withdrawn, moved or corrected, and finishes after a newer run wrote the brief, never overwrites it.
+        const basis = basisOf(reports);
+        const stored = await store.tx(async () => {
+            if (!await q.lock.get(cluster.id)) return false;
+            if (basisOf(await q.reports.all(cluster.id, cutoffNow())) !== basis) return false;
+            // A new text always has a new created_at, even within the same millisecond: a review counts only for the
+            // created_at it names (isApproved), so an approval of the text it replaces never carries over.
+            const prev = await q.get.get(cluster.id, kind, tone);
+            const at = Math.max(store.now(), prev ? Number(prev.created_at) + 1 : 0);
+            await q.put.run(cluster.id, kind, tone, draft.headline, JSON.stringify(draft.paragraphs), JSON.stringify(ids), JSON.stringify(draft.gaps),
+                result.runId, (result.workflow && result.workflow.model) || null, Boolean(result.stub), reports.length, Number(cluster.updated_at), at, basis);
+            return true;
+        });
+        if (!stored) throw Object.assign(new Error('The reports changed while this was being written, so it was not kept. Ask again to write it from the reports as they are now.'), { code: 'brief.sources_changed', status: 409 });
         return get(cluster.id, { kind, tone });
     }
 
@@ -249,11 +286,10 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     async function sweep({ limit = SWEEP_PER_TICK } = {}) {
         if (!ai || !ai.enabled) return 0;
         let made = 0;
-        const cutoff = new Date(store.now() + 24 * 3_600_000).toISOString();
-        for (const c of await q.due.all(cutoff, store.now() - SWEEP_WINDOW_MS, MIN_REPORTS, MIN_OUTLETS)) {
+        for (const c of await q.due.all(cutoffNow(), store.now() - SWEEP_WINDOW_MS, MIN_REPORTS, MIN_OUTLETS)) {
             if (made >= limit) break;
             const row = await q.get.get(c.id, 'summary', 'neutral');
-            if (fresh(row, c, Number(c.n)) && !await rewriteAfterRejection(c.id, row)) continue;
+            if (current(row, c.basis, c.updated_at) && !await rewriteAfterRejection(c.id, row)) continue;
             try { await make(c.id, { kind: 'summary', tone: 'neutral' }); made += 1; } catch (err) {
                 (log.warn || log.log)(`[News] brief for ${c.id}: ${err.code || err.message}`);
                 if (String(err.code || '').startsWith('ai.')) break;   // AI is down or refusing: try again next tick
@@ -307,10 +343,27 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         return done;
     }
 
-    // A brief with nothing left that rests on a live report is not listed (plan 201): its page says why.
-    const latest = async (limit = 12) => (await q.latest.all(MIN_OUTLETS, limit))
-        .map((r) => ({ ...ground(shape(r), new Set(String(r.live_ids || '').split(',').filter(Boolean))), label: r.label, window_end: Number(r.window_end), outlets: Number(r.outlets) }))
-        .filter((b) => b.paragraphs.length);
+    /**
+     * The newest briefs, each showing only what rests on its live reports. A brief with nothing left that does is not
+     * listed (plan 201; its page says why) and the next one takes its place: the list is read a page at a time until it
+     * has `limit` briefs, at most LATEST_SCAN read.
+     */
+    async function latest(limit = 12) {
+        const want = Math.max(0, Math.floor(Number(limit) || 0));
+        const page = Math.max(want, 50);
+        const cutoff = cutoffNow();
+        const out = [];
+        for (let offset = 0; out.length < want && offset < LATEST_SCAN; offset += page) {
+            const rows = await q.latest.all(cutoff, cutoff, MIN_OUTLETS, page, offset);
+            for (const r of rows) {
+                const b = { ...ground(shape(r), new Set(idsOf(r.basis_now))), label: r.label, window_end: Number(r.window_end), outlets: Number(r.outlets) };
+                if (b.paragraphs.length) out.push(b);
+                if (out.length >= want) break;
+            }
+            if (rows.length < page) break;
+        }
+        return out;
+    }
 
     return { TONES, TONE_TEXT, KINDS, MIN_REPORTS, MIN_OUTLETS, EDITOR_PRINCIPAL, get, make, sweep, editorReview, editorSweep, latest, review, reviewOf, reviewsOf, isApproved, pendingReviews, reviewed };
 }
