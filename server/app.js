@@ -38,6 +38,7 @@ const { createTopics } = require('./domain/topics');
 const { createReading } = require('./domain/reading');
 const { createPublicRoutes } = require('./http/public');
 const { createMenuCard } = require('./menu-card');
+const { createHome } = require('./domain/home');
 const { createEditorRoutes } = require('./http/editor');
 const { createApi } = require('./http/api');
 const { createDiscoveryRoutes } = require('./http/discovery');
@@ -216,6 +217,7 @@ async function createApp(opts = {}) {
     // anonymously. It is the same public listing the home page uses, so a draft, private or retracted story never
     // reaches the card. Twenty rows leave room for retracted ones while the card still fills its five.
     {
+        const menuHome = createHome({ store });
         const menuCard = createMenuCard({
             load: async () => {
                 const { stories: rows } = await stories.listPublished({ limit: 20 });
@@ -223,6 +225,8 @@ async function createApp(opts = {}) {
             },
             // No published story yet: the newest AI briefs, as the home shows them (11-07).
             loadBriefs: async () => (briefs ? await briefs.latest(12) : []),
+            // Built again as soon as anything it shows changes, a report withdrawn or moved included (plan 201).
+            version: () => menuHome.version(),
         });
         app.get('/.well-known/openvibe-menu.json', menuCard.handler);
     }

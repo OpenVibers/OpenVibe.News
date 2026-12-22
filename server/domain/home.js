@@ -35,9 +35,30 @@ function createHome({ store }) {
                                    FROM news_story_clusters c JOIN news_source_items i ON i.cluster_id = c.id
                                    WHERE c.status = 'open' AND c.window_end >= ? AND ${LIVE}
                                    ORDER BY c.window_end DESC, c.id DESC`),
+        // What the cached front page and menu card read, as one row of values (version() below).
+        version: db.prepare(`SELECT (SELECT max(updated_at) FROM news_source_items) AS items, (SELECT count(*) FROM news_source_items) AS item_n,
+            (SELECT max(updated_at) FROM news_story_clusters) AS clusters, (SELECT max(created_at) FROM news_cluster_briefs) AS briefs,
+            (SELECT count(*) FROM news_cluster_briefs) AS brief_n, (SELECT max(updated_at) FROM news_stories) AS stories,
+            (SELECT count(*) FROM news_stories) AS story_n, (SELECT max(updated_at) FROM news_topics) AS topics, (SELECT count(*) FROM news_topics) AS topic_n,
+            (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) FROM news_stories WHERE state IN ('published','retracted') AND audience = 'public') AS listed,
+            (SELECT md5(COALESCE(string_agg(id::text || ':' || COALESCE(cluster_id, '') || ':' || sources_revision::text || ':' || COALESCE(published_at, ''), ',' ORDER BY id), ''))
+               FROM news_source_items WHERE status = 'active' AND removed_at IS NULL) AS live_items,
+            (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) FROM news_story_clusters WHERE status = 'open') AS open_clusters,
+            (SELECT md5(COALESCE(string_agg(cluster_id || ':' || kind || ':' || tone || ':' || created_at::text || ':' || COALESCE(run_id, ''), ',' ORDER BY cluster_id, kind, tone), ''))
+               FROM news_cluster_briefs) AS brief_set`),
     };
     const n = (v) => Number(v) || 0;
     return {
+        /**
+         * One string that changes whenever anything a cached front page or menu card shows may change: the newest change
+         * in each table, and hashes of each set it lists. A story leaving Everyone, a report removed, moved to another
+         * story, corrected under the same id or its date moved out of the window (each changes what a brief may rest on,
+         * plan 201), a cluster closed or a brief written again changes a set without needing the clock to tick. The ids
+         * are text: a SUM threw on production and the page was never kept (11-20). Throws when the database does.
+         */
+        async version() {
+            return Object.values((await q.version.get()) || {}).join('|');
+        },
         async stats() {
             const now = store.now();
             const r = (await q.stats.get(now - DAY, now - 7 * DAY, now - 30 * DAY)) || {};
