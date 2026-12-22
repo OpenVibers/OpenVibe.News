@@ -63,7 +63,8 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
             WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open'
             ORDER BY b.created_at, b.cluster_id LIMIT 1000`),
         latest: db.prepare(`SELECT * FROM (SELECT b.*, c.label, c.window_end,
-                (SELECT count(DISTINCT i.outlet) FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS outlets
+                (SELECT count(DISTINCT i.outlet) FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS outlets,
+                (SELECT string_agg(i.id, ',') FROM news_source_items i WHERE i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL) AS live_ids
               FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
              WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open') x
             WHERE x.outlets >= ? ORDER BY x.window_end DESC, x.created_at DESC LIMIT ?`),
@@ -85,7 +86,9 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         const reports = await q.reports.all(cluster.id, cutoff);
         const row = await q.get.get(cluster.id, kind, tone);
         const outlets = new Set(reports.map((r) => r.outlet)).size;
-        return { cluster, reports, brief: row ? shape(row) : null, fresh: fresh(row, cluster, reports.length), outlets, enough: outlets >= MIN_OUTLETS, minOutlets: MIN_OUTLETS };
+        const brief = row ? ground(shape(row), new Set(reports.map((r) => r.id))) : null;
+        // A brief citing a report that is gone is not current, whatever the counts say: an old approval no longer holds.
+        return { cluster, reports, brief, fresh: fresh(row, cluster, reports.length) && !(brief && brief.withdrawn), outlets, enough: outlets >= MIN_OUTLETS, minOutlets: MIN_OUTLETS };
     }
 
     function shape(row) {
@@ -94,6 +97,20 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
             paragraphs: parse(row.paragraphs, []), source_ids: parse(row.source_ids, []), gaps: parse(row.gaps, []),
             run_id: row.run_id || null, model: row.model || null, stub: Boolean(row.stub), item_count: Number(row.item_count), created_at: Number(row.created_at),
         };
+    }
+
+    /**
+     * Plan 201: a brief shows only what still rests on its cluster's live reports. When a report it was written from
+     * is removed upstream (a takedown, a licence withdrawn) or leaves the cluster (a split that repairs a mixed one),
+     * every paragraph citing it is held back, and so are the headline and the list of what the AI left out, which were
+     * written with that report in view. Nothing is rewritten here: the next run writes it again from what is left.
+     * `withdrawn` counts the reports gone, `held` the paragraphs held back.
+     */
+    function ground(brief, liveIds) {
+        const gone = new Set([...brief.source_ids, ...brief.paragraphs.flatMap((p) => p.sources || [])].filter((id) => !liveIds.has(id)));
+        if (!gone.size) return { ...brief, withdrawn: 0, held: 0 };
+        const kept = brief.paragraphs.filter((p) => (p.sources || []).length && p.sources.every((id) => liveIds.has(id)));
+        return { ...brief, headline: null, paragraphs: kept, gaps: [], withdrawn: gone.size, held: brief.paragraphs.length - kept.length };
     }
 
     const reviewShape = (r) => (r ? { id: Number(r.id), clusterId: r.cluster_id, kind: r.kind, tone: r.tone, briefCreatedAt: Number(r.brief_created_at), reviewer: r.reviewer, reviewerKind: r.reviewer_kind === reviewKind.AI_EDITOR ? reviewKind.AI_EDITOR : reviewKind.PERSON, decision: r.decision, note: r.note, reviewedAt: Number(r.reviewed_at) } : null);
@@ -290,7 +307,10 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         return done;
     }
 
-    const latest = async (limit = 12) => (await q.latest.all(MIN_OUTLETS, limit)).map((r) => ({ ...shape(r), label: r.label, window_end: Number(r.window_end), outlets: Number(r.outlets) }));
+    // A brief with nothing left that rests on a live report is not listed (plan 201): its page says why.
+    const latest = async (limit = 12) => (await q.latest.all(MIN_OUTLETS, limit))
+        .map((r) => ({ ...ground(shape(r), new Set(String(r.live_ids || '').split(',').filter(Boolean))), label: r.label, window_end: Number(r.window_end), outlets: Number(r.outlets) }))
+        .filter((b) => b.paragraphs.length);
 
     return { TONES, TONE_TEXT, KINDS, MIN_REPORTS, MIN_OUTLETS, EDITOR_PRINCIPAL, get, make, sweep, editorReview, editorSweep, latest, review, reviewOf, reviewsOf, isApproved, pendingReviews, reviewed };
 }
