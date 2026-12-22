@@ -103,10 +103,14 @@ function createPublicRoutes(ctx) {
     // visitor: Cloudflare does not keep HTML and the 60 s Cache-Control is per browser. Its data is kept until anything it
     // reads changes (the newest change in each table: one 4 ms query) or the minute turns (its day and week counts).
     // (domain/home.js version: what the page reads, as one string; it changes with each set the page lists.)
+    // A build is kept and served only when the key reads the same before and after it (plan 201): a build that read
+    // its rows before a report was withdrawn, moved or corrected and finishes after it is neither kept nor shown, and
+    // never replaces the page a newer build kept. Its reader gets the page built from the rows as they are now.
     let front = null;
+    const frontKey = async () => `${Math.floor(store.now() / 60000)}|${await homeData.version()}`;
     async function frontPage() {
         let key;
-        try { key = `${Math.floor(store.now() / 60000)}|${await homeData.version()}`; } catch (err) {
+        try { key = await frontKey(); } catch (err) {
             console.warn('[News] front page key unavailable, built every time:', err.message);
             return null;
         }
@@ -116,8 +120,11 @@ function createPublicRoutes(ctx) {
             reading.listItems(list.stories), clusters.wire({ limit: 8 }),
             Promise.all([homeData.stats(), briefs ? briefs.latest(12) : [], topics.list(), homeData.topicTally(), homeData.outlets()]),
         ]);
-        front = { key, list, items, wire, home };
         ctx.frontBuilds = (ctx.frontBuilds || 0) + 1;   // how many times it was built (the home test reads it)
+        let after;
+        try { after = await frontKey(); } catch { return null; }
+        if (after !== key) return front && front.key === after ? front : null;   // changed while it was built: built again
+        front = { key, list, items, wire, home };
         return front;
     }
 

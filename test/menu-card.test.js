@@ -209,8 +209,62 @@ assert.ok(contracts.validate('frame.menu-cards@1', [fromBriefs]).valid);
         state = 'v6';
         assert.deepStrictEqual(titles(await racing.card()), ['EU aid for climate projects'], 'the build after the change');
         release();
-        await older;
+        assert.deepStrictEqual(titles(await older), ['EU aid for climate projects'], 'the older build, finishing last, serves the current card, not its own');
         assert.deepStrictEqual(titles(await racing.card()), ['EU aid for climate projects'], 'the older build, finishing last, did not replace it');
+    }
+
+    // ── menu-card::both-completion-orders-and-warm-cache (the review of #529 on e9f4e034) ──
+    // A build that read its rows before a report was withdrawn (v1 -> v2) and a build started after it, on a cold cache
+    // and on a warm one (a card kept for v1, its five minutes over), the older one succeeding with what it read or
+    // failing, finishing first or last. Every reader gets the card for v2, and the card kept afterwards is the card for
+    // v2: a later reader is served it from the cache, with no build.
+    for (const warm of [false, true]) {
+        for (const outcome of ['stale', 'fails']) {
+            for (const order of ['older first', 'older last']) {
+                const name = `${warm ? 'warm' : 'cold'} cache, the older build ${outcome === 'stale' ? 'returns what it read' : 'fails'}, ${order}`;
+                let clock = NOW;
+                let state = 'v1';
+                const held = [];
+                let hold = false;
+                let calls = 0;
+                const STALE = 'HEADLINE RESTING ON THE WITHDRAWN REPORT';
+                const FRESH = 'EU aid for climate projects';
+                const rowsFor = (s) => [brief(s === 'v1' ? { headline: STALE } : { headline: null, label: FRESH })];
+                const menu = createMenuCard({
+                    load: async () => [],
+                    loadBriefs: async () => {
+                        calls += 1;
+                        const seen = state;   // what the rows were when they were read
+                        if (!hold) return rowsFor(seen);
+                        return new Promise((resolve, reject) => { held.push({ seen, resolve: () => resolve(rowsFor(seen)), reject }); held.entered(); });
+                    },
+                    version: async () => state,
+                    now: () => clock,
+                });
+                const entered = () => new Promise((r) => { held.entered = r; });
+                if (warm) {
+                    assert.deepStrictEqual((await menu.card()).items.map((i) => i.title), [STALE], `${name}: warm with the card for v1`);
+                    clock += CARD_TTL_S * 1000 + 1;
+                }
+                hold = true;
+                let at = entered();
+                const older = menu.card();
+                await at;
+                state = 'v2';   // the report is withdrawn while the older build is out
+                at = entered();
+                const newer = menu.card();
+                await at;
+                hold = false;
+                const finish = (h) => (outcome === 'fails' && h === held[0] ? h.reject(new Error('db hiccup')) : h.resolve());
+                if (order === 'older first') { finish(held[0]); await older; finish(held[1]); } else { finish(held[1]); await newer; finish(held[0]); }
+                assert.deepStrictEqual((await older).items.map((i) => i.title), [FRESH], `${name}: the older reader gets the card for the state now`);
+                assert.deepStrictEqual((await newer).items.map((i) => i.title), [FRESH], `${name}: the newer reader gets the card for the state now`);
+                const before = calls;
+                const later = await menu.card();
+                assert.deepStrictEqual(later.items.map((i) => i.title), [FRESH], `${name}: the kept card is the card for v2`);
+                assert.strictEqual(calls, before, `${name}: a later reader is served the kept card, no build`);
+            }
+        }
     }
     console.log('menu card: top/latest, contract, public listing, retracted filter, plain text, 5 min cache, CORS last-good card, AI briefs when no story is published, and a card built again when what it shows changes');
 })().catch((err) => { console.error(err); process.exit(1); });

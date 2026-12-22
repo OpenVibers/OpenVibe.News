@@ -10,6 +10,9 @@
  *   - a report moved by a split: held back on a warm front page and a warm menu card
  *   - the list of briefs is filled past the briefs that have nothing grounded left (no filter after the LIMIT)
  *   - two runs for one brief: the run started on reports that have since changed never overwrites, in either order
+ *   - a report corrected while OpenVibe.AI is unavailable: the headline and the paragraphs citing it are held on every
+ *     page, the paragraphs citing only unchanged reports stay; a brief stored before source_basis is held and stale too
+ *   - a front page built from rows read before a correction is neither shown nor kept
  */
 const assert = require('assert');
 const { boot, check, done, launchReports } = require('./helpers/boot');
@@ -163,6 +166,91 @@ const run = (output) => ({ status: 201, run: { id: `run_01J8Z3V9Q6N1X2Y3Z4A5B6C$
             assert.strictEqual(out.newer, null);
             const got = await t.ctx.briefs.get(bikeId);
             assert.deepStrictEqual([got.brief.run_id, got.fresh], ['run_NEWER', true]);
+        });
+
+        // ── brief-lifecycle::correction-and-legacy (the review of #529 on e9f4e034) ──
+        const cityE = () => t.sources.items.find((i) => i.canonical_url === 'https://city-e.example/bike-lanes');
+        let corrections = 0;
+        const correctCityE = async () => { t.sources.updateItem(cityE().id, { title: `City council approves downtown bike lanes plan (correction ${++corrections})` }); await t.pull(); };
+        const everywhere = async (id) => [
+            (await t.get(`/briefs/${id}`)).text, (await t.get('/briefs')).text, (await t.get('/')).text, await menu(), (await t.get(`/social/briefs/${id}.svg`)).text,
+        ];
+
+        await check('a report corrected under the same id while OpenVibe.AI is unavailable: what rested on it is held, the rest stays', async () => {
+            // Bike lanes: Paper B is report 0, City E report 1. The lead rests on Paper B, the point on City E.
+            t.ai.setNext(run(summary('SIX', [0], [['E-ONLY six.', [1]]])));
+            await t.ctx.briefs.make(bikeId);
+            await approve(bikeId);
+            assert.ok(await inSitemap(bikeId));
+            assert.ok((await t.get(`/briefs/${bikeId}`)).text.includes('HEADLINE SIX'));
+            t.ai.setNext(null);   // OpenVibe.AI answers 503 from here: nothing can be written again
+            await correctCityE();
+            const got = await t.ctx.briefs.get(bikeId);
+            assert.strictEqual(got.fresh, false);
+            assert.deepStrictEqual([got.brief.headline, got.brief.paragraphs.map((p) => p.text), got.brief.gaps, got.brief.corrected, got.brief.withdrawn, got.brief.held],
+                [null, ['LEAD SIX.'], [], 1, 0, 1], 'the headline and the paragraph citing the corrected report are held; the lead resting on Paper B stays');
+            assert.strictEqual(await t.ctx.briefs.sweep(), 0, 'OpenVibe.AI is unavailable: nothing is written again');
+            assert.strictEqual((await t.ctx.briefs.get(bikeId)).brief.headline, null, 'and the superseded text stays held');
+            for (const text of await everywhere(bikeId)) {
+                assert.ok(!text.includes('HEADLINE SIX') && !text.includes('E-ONLY six.'), 'no reader sees the text written before the correction');
+            }
+            const page = await t.get(`/briefs/${bikeId}`);
+            assert.ok(page.text.includes('LEAD SIX.'), 'the part resting on Paper B, unchanged, is still shown');
+            assert.ok(page.text.includes('A report this was written from was corrected since, so the part that rested on it is hidden until it is written again.'));
+            assert.ok(page.text.includes('noindex') && !await inSitemap(bikeId) && !await queued(bikeId));
+            assert.ok((await t.get('/briefs')).text.includes('LEAD SIX.'), 'the list keeps the grounded part');
+        });
+
+        await check('a brief stored before source_basis (legacy): a correction at or after it was written holds it and makes it stale', async () => {
+            // On the fixed clock the cluster's updated_at does not move on the correction, as on a busy minute in production:
+            // only the report itself says it was corrected after the brief was written.
+            const t1 = t.clock.advance(60_000);
+            await t.db().prepare('UPDATE news_story_clusters SET updated_at = ? WHERE id = ?').run(t1, bikeId);
+            t.ai.setNext(run(summary('SEVEN', [0], [['E-ONLY seven.', [1]]])));
+            await t.ctx.briefs.make(bikeId);
+            await t.db().prepare("UPDATE news_cluster_briefs SET source_basis = NULL WHERE cluster_id = ? AND kind = 'summary' AND tone = 'neutral'").run(bikeId);
+            t.ai.setNext(null);
+            const before = await t.ctx.briefs.get(bikeId);
+            assert.deepStrictEqual([before.fresh, before.brief.headline, before.brief.paragraphs.length], [true, 'HEADLINE SEVEN', 2], 'legacy and nothing corrected since: current, shown whole');
+            await approve(bikeId);
+            assert.ok(await inSitemap(bikeId));
+            await correctCityE();
+            assert.strictEqual(Number((await t.db().prepare('SELECT updated_at FROM news_story_clusters WHERE id = ?').get(bikeId)).updated_at), t1, 'the cluster row reads as before');
+            const got = await t.ctx.briefs.get(bikeId);
+            assert.strictEqual(got.fresh, false, 'a legacy brief is not current once a report it rests on is corrected after it');
+            assert.deepStrictEqual([got.brief.headline, got.brief.paragraphs.map((p) => p.text), got.brief.corrected], [null, ['LEAD SEVEN.'], 1]);
+            assert.ok(!await inSitemap(bikeId) && !await queued(bikeId), 'out of the sitemap and the review queue');
+            for (const text of await everywhere(bikeId)) assert.ok(!text.includes('HEADLINE SEVEN') && !text.includes('E-ONLY seven.'));
+            t.ai.setNext(run(summary('SEVEN-B', [0, 1])));
+            assert.ok(await t.ctx.briefs.sweep() >= 1, 'with OpenVibe.AI back, the sweep writes it again');
+            assert.strictEqual((await t.ctx.briefs.get(bikeId)).fresh, true);
+        });
+
+        await check('a front page built from rows read before a correction is neither shown nor kept', async () => {
+            // The lead rests on City E, the point on Paper B.
+            t.ai.setNext(run(summary('EIGHT', [1], [['B-ONLY eight.', [0]]])));
+            await t.ctx.briefs.make(bikeId);
+            t.clock.advance(60_000);   // a new minute: the next front page is built
+            const real = t.ctx.briefs.latest;
+            let entered = null;
+            let release = null;
+            const reached = new Promise((r) => { entered = r; });
+            const held = new Promise((r) => { release = r; });
+            t.ctx.briefs.latest = async (...a) => { t.ctx.briefs.latest = real; const out = await real(...a); entered(); await held; return out; };
+            try {
+                const first = t.get('/');
+                await reached;   // its briefs are read: the lead resting on City E is among them
+                await correctCityE();
+                release();
+                const home = (await first).text;
+                assert.ok(!home.includes('HEADLINE EIGHT') && !home.includes('LEAD EIGHT'), 'the reader who asked during the correction gets the page as it is now');
+                assert.ok(home.includes('B-ONLY eight.'));
+                const again = (await t.get('/')).text;
+                assert.ok(!again.includes('HEADLINE EIGHT') && !again.includes('LEAD EIGHT'), 'and the next reader too');
+            } finally {
+                t.ctx.briefs.latest = real;
+                release();
+            }
         });
     } finally {
         await t.close();

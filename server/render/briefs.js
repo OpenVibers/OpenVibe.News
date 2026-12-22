@@ -60,14 +60,24 @@ function reportsOnlyPage({ cluster, reports, outlets, minOutlets }) {
 <p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>`);
 }
 
-/** Why part of a brief is hidden: a report it rests on was withdrawn upstream or moved to another story (plan 201). */
+/** Whether part of a brief is held back (domain/briefs.js ground). */
+const heldBack = (brief) => Boolean(brief && (brief.withdrawn || brief.corrected));
+
+/**
+ * Why part of a brief is hidden: a report it rests on was withdrawn upstream, moved to another story or corrected
+ * since it was written (plan 201).
+ */
 function withdrawnNote(brief) {
-    const what = brief.withdrawn === 1 ? 'A report this was written from was' : `${brief.withdrawn} reports this was written from were`;
-    const them = brief.withdrawn === 1 ? 'it' : 'them';
+    const gone = Number(brief.withdrawn) || 0;
+    const fixed = Number(brief.corrected) || 0;
+    const n = gone + fixed;
+    const what = n === 1 ? 'A report this was written from was' : `${n} reports this was written from were`;
+    const how = !fixed ? 'withdrawn or moved to another story' : !gone ? 'corrected since' : 'withdrawn, moved to another story or corrected since';
+    const them = n === 1 ? 'it' : 'them';
     const hidden = !brief.paragraphs.length ? 'so it is hidden'
         : brief.held === 1 ? `so the part that rested on ${them} is hidden`
             : brief.held ? `so the ${brief.held} parts that rested on ${them} are hidden` : 'so its headline is hidden';
-    return `${what} withdrawn or moved to another story, ${hidden} until it is written again.`;
+    return `${what} ${how}, ${hidden} until it is written again.`;
 }
 
 /** /briefs/:id */
@@ -90,12 +100,12 @@ function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake
         : h`<a class="brief-tone" href="/briefs/${cluster.id}${t === 'neutral' ? '' : `?tone=${t}`}">${label}</a>`))}</nav>`;
     const persp = perspectives && !perspectives.stub && perspectives.paragraphs.length ? perspectives : null;
     return String(h`<header class="site-header"${shown ? h` data-ov-view="news:brief:${cluster.id}" data-ov-view-site="news"` : h` data-ov-view="news:brief_unwritten:${cluster.id}" data-ov-view-site="news"`}><p class="eyebrow"><span class="badge badge-ai">AI brief</span> from ${coverage(reports, outlets)}</p>
-<h1>${shown && shown.headline ? shown.headline : shown && shown.withdrawn ? storyName(cluster, reports) : cluster.label}</h1>
+<h1>${shown && shown.headline ? shown.headline : heldBack(shown) ? storyName(cluster, reports) : cluster.label}</h1>
 <p class="meta">${reviewed ? raw(reviewed) : ''}${AI_NOTE}</p>${url ? h`<p class="story-share"><button data-ov-save data-site="openvibe.news" data-kind="brief" data-id="${String(cluster.id)}" data-title="${shown && shown.headline ? shown.headline : cluster.label}" data-url="${url}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script></p>` : ''}</header>
 ${notice ? h`<p class="notice">${notice}</p>` : ''}
 ${tabs}
 <section class="brief" aria-label="The brief">
-${shown ? h`${paragraphs(shown, reports)}${shown.withdrawn ? h`<p class="notice small">${withdrawnNote(shown)} ${canMake ? makeButton(cluster.id, { kind: 'summary', tone, label: 'Write it again' }) : ''}</p>`
+${shown ? h`${paragraphs(shown, reports)}${heldBack(shown) ? h`<p class="notice small">${withdrawnNote(shown)} ${canMake ? makeButton(cluster.id, { kind: 'summary', tone, label: 'Write it again' }) : ''}</p>`
         : !fresh ? h`<p class="notice small">New reports arrived since this was written. ${canMake ? makeButton(cluster.id, { kind: 'summary', tone, label: 'Write it again' }) : ''}</p>` : ''}`
         : h`<p class="empty">${canMake ? h`Not written in this tone yet. ${makeButton(cluster.id, { kind: 'summary', tone, label: 'Write it with AI' })}` : 'No brief yet.'}</p>`}
 </section>

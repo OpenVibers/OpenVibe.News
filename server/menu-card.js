@@ -126,11 +126,17 @@ function cardFromBriefs(briefs, at = Date.now()) {
  *
  * `version()` (optional; domain/home.js version) names the state the card is built from. With it, a kept card is
  * served only while that state is unchanged: a report withdrawn, moved or corrected changes what a brief on the card
- * may show (plan 201), so the card is built again at once instead of up to five minutes later. When the build fails,
- * the last good card is kept only if the state it was built from is known to be unchanged; otherwise the card is served
- * empty (Network skips it) rather than show what may rest on a withdrawn report. A build started before a change never
- * replaces one started after it.
+ * may show (plan 201), so the card is built again at once instead of up to five minutes later.
+ *
+ * A build is a snapshot only when the state reads the same before and after it: a build that read rows before a change
+ * and finishes after it, in whatever order it finishes beside a newer build, is neither kept nor served. Its reader
+ * gets the card a build stored for the state as it is now, or the card built again (at most BUILDS times). A failed
+ * build keeps the last good card only while the state that card was built from is still the state now, checked when
+ * the build ends, never when it started; otherwise the card is served empty (Network skips it) rather than show what
+ * may rest on a withdrawn or corrected report. A card stored by a newer build is never replaced by an older one, nor
+ * cleared by an older one's failure. When the state cannot be read, a card is built for that request and not kept.
  */
+const BUILDS = 3;
 function createMenuCard({ load, loadBriefs = null, version = null, now = Date.now } = {}) {
     let cached = null;
     let cachedAt = 0;
@@ -139,32 +145,47 @@ function createMenuCard({ load, loadBriefs = null, version = null, now = Date.no
     let seq = 0;
     let pending = null;
     const UNKNOWN = Symbol('unknown');
+    const readVersion = async () => {
+        if (!version) return null;
+        try { return String(await version()); } catch { return UNKNOWN; }
+    };
+    const keep = (next, at, v, mine) => {
+        if (mine < cachedSeq) return;   // a build started later already stored its card
+        cached = next; cachedAt = at; cachedVersion = v; cachedSeq = mine;
+    };
+
+    async function build(at, first) {
+        let before = first;
+        for (let attempt = 0; attempt < BUILDS; attempt += 1) {
+            if (attempt) before = await readVersion();
+            const mine = ++seq;
+            let next = null;
+            try {
+                next = cardFrom(await load(at), at);
+                if (!next.items.length && loadBriefs) next = cardFromBriefs(await loadBriefs(at), at);
+            } catch {
+                next = null;
+            }
+            const after = await readVersion();
+            const known = before !== UNKNOWN && after !== UNKNOWN;
+            if (next && known && after === before) { keep(next, at, after, mine); return next; }
+            if (next && !known) return next;   // the state cannot be read: built for this request only
+            // The card a build stored for the state as it is now (the last good one, on a failure).
+            if (cached && after !== UNKNOWN && after === cachedVersion) return cached;
+            if (!known || before === after) break;   // a failure with nothing changed (or nothing readable): no retry
+        }
+        // Nothing verified for the state now. Without version() the empty card is kept, as before (no hammering).
+        const empty = cardFrom([], at);
+        if (!version && !cached) keep(empty, at, null, ++seq);
+        return empty;
+    }
 
     async function card() {
         const at = now();
-        let v = null;
-        if (version) { try { v = String(await version()); } catch { v = UNKNOWN; } }
-        const unchanged = !version || (v !== UNKNOWN && v === cachedVersion);
-        if (cached && unchanged && at - cachedAt < CACHE_MS) return cached;
+        const v = await readVersion();
+        if (cached && v !== UNKNOWN && v === cachedVersion && at - cachedAt < CACHE_MS) return cached;
         if (pending && pending.v === v && v !== UNKNOWN) return pending.p;
-        const mine = ++seq;
-        const p = (async () => {
-            try {
-                let next = cardFrom(await load(at), at);
-                if (!next.items.length && loadBriefs) next = cardFromBriefs(await loadBriefs(at), at);
-                if (mine < cachedSeq) return cached;   // a build started later already stored its card
-                cached = next;
-                cachedAt = at;
-                cachedVersion = v;
-                cachedSeq = mine;
-                return next;
-            } catch {
-                // Keep the last good card rather than publish an empty one on a database hiccup, unless what it was
-                // built from has changed or cannot be read (see above).
-                if (!cached || !unchanged) { cached = cardFrom([], at); cachedAt = at; cachedVersion = null; cachedSeq = mine; }
-                return cached;
-            }
-        })();
+        const p = build(at, v);
         pending = { v, p };
         p.finally(() => { if (pending && pending.p === p) pending = null; });
         return p;
