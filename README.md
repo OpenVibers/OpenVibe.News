@@ -45,7 +45,9 @@ view. Stories stay editor-written (below); beside them News now has:
   (`news.compare_perspectives`, two outlets or more): made when a reader asks, with a POST from this site (five every ten
   minutes an address, 40 an hour in all), never by a link a crawler follows.
 - **Live** (`/live`): the newest reports as they arrive, grouped, refreshing itself every minute (`Refresh: 60`), with
-  **Breaking** on a subject three or more reports covered in the last two hours, and links to their AI briefs.
+  **Breaking** on a subject three or more reports from `NEWS_MIN_INDEPENDENT_SOURCES` (2) independent outlets covered
+  in the last two hours, and links to their AI briefs. Outlets are counted by the rule below, the count a brief's
+  "3 reports by 2 outlets" line names, so one entity's burst of releases is neither Breaking nor broad coverage.
 - Briefs and Live are `noindex` by default: they are AI text and other publishers' headlines, not News' writing. A person can review a brief (`POST /api/v1/briefs/:id/reviews`, the `/admin/review` queue); a reviewed summary brief with enough independent outlets becomes indexable and is listed in `/sitemaps/briefs.xml`. A remake after its cluster changes waits for a person again.
   `NEWS_AI_BRIEFS=off` turns briefs off.
 
@@ -208,7 +210,7 @@ Sitemap entries carry lastmod from each story's latest publication or topic page
   so it is out of the sitemaps and its Search document says noindex. Setting the minimum to 1
   restores the one-source gate. AI briefs count a cluster's live reports by the same rule: several
   releases from one entity under different outlet names are one outlet, so they unlock no summary,
-  and the brief's page says they count as one.
+  and the brief's page says they count as one ("3 reports by 1 independent outlet, under 3 names").
 - JSON-LD `NewsArticle` from real fields only: headline, dates, the editors named in the
   revision's authorship (only when the Network name is known), the section (topic), the cited
   source URLs, and OpenVibe.News as publisher. Missing fields are omitted.
