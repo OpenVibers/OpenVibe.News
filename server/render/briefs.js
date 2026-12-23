@@ -49,13 +49,24 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const coverage = (reports, outlets) => `${plural(reports.length, 'report')} by ${plural(outlets.length, 'outlet')}${outlets.length ? `: ${outlets.slice(0, 6).join(', ')}${outlets.length > 6 ? ` and ${outlets.length - 6} more` : ''}` : ''}`;
 
 /**
+ * Why there is no summary. `independent` is domain/briefs.js' count (plan 201): outlet names that share a publisher's
+ * domain or a Sources source are one account, so the page says so instead of naming a count that looks like enough.
+ */
+function heldWhy(names, independent, minOutlets) {
+    const n = Number.isInteger(independent) ? independent : names;
+    const until = `and we write one only once ${minOutlets} independent outlets have`;
+    if (n >= names) return `No AI summary: ${names === 1 ? 'only one outlet has' : `only ${names} outlets have`} reported this, ${until}.`;
+    return `No AI summary: these ${names} outlets share a publisher or a feed, so they count as ${n === 1 ? 'one independent outlet' : `${n} independent outlets`}, ${until}.`;
+}
+
+/**
  * A story fewer outlets than the threshold have covered: the reports, and why there is no summary (market outcome 4).
  * One outlet's three reports are one outlet's account; a summary of it would read as more than it is.
  */
-function reportsOnlyPage({ cluster, reports, outlets, minOutlets }) {
+function reportsOnlyPage({ cluster, reports, outlets, independent, minOutlets }) {
     return String(h`<header class="site-header" data-ov-view="news:brief_reports:${cluster.id}" data-ov-view-site="news"><p class="eyebrow"><span class="badge badge-reports">Reports</span> ${coverage(reports, outlets)}</p>
 <h1>${storyName(cluster, reports)}</h1>
-<p class="meta brief-held">No AI summary: ${outlets.length === 1 ? 'only one outlet has' : `only ${outlets.length} outlets have`} reported this, and we write one only once ${minOutlets} independent outlets have. Until then, here is what was reported, as each outlet put it.</p></header>
+<p class="meta brief-held">${heldWhy(outlets.length, independent, minOutlets)} Until then, here is what was reported, as each outlet put it.</p></header>
 <section aria-labelledby="reports-h"><h2 id="reports-h">The reports</h2>${sourceTable(reports)}</section>
 <p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>`);
 }
@@ -81,9 +92,9 @@ function withdrawnNote(brief) {
 }
 
 /** /briefs/:id */
-function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake, notice = null, enough = true, minOutlets = 2, review = null, reviews = null, url = null }) {
+function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake, notice = null, enough = true, minOutlets = 2, review = null, reviews = null, url = null, outlets: independent = null }) {
     const outlets = [...new Set(reports.map((r) => r.outlet))];
-    if (!enough) return reportsOnlyPage({ cluster, reports, outlets, minOutlets });
+    if (!enough) return reportsOnlyPage({ cluster, reports, outlets, independent, minOutlets });
     // Two kinds of approval can stand behind a brief: a person's and the AI editor's. Each is named.
     const kinds = reviews || { person: review, ai_editor: null };
     const reviewLabels = [];
@@ -109,7 +120,7 @@ ${shown ? h`${paragraphs(shown, reports)}${heldBack(shown) ? h`<p class="notice 
         : !fresh ? h`<p class="notice small">New reports arrived since this was written. ${canMake ? makeButton(cluster.id, { kind: 'summary', tone, label: 'Write it again' }) : ''}</p>` : ''}`
         : h`<p class="empty">${canMake ? h`Not written in this tone yet. ${makeButton(cluster.id, { kind: 'summary', tone, label: 'Write it with AI' })}` : 'No brief yet.'}</p>`}
 </section>
-${outlets.length >= 2 ? h`<section class="brief-frames" aria-labelledby="frames-h"><h2 id="frames-h">How the outlets put it</h2>
+${(Number.isInteger(independent) ? independent : outlets.length) >= 2 ? h`<section class="brief-frames" aria-labelledby="frames-h"><h2 id="frames-h">How the outlets put it</h2>
 ${persp ? h`<p class="meta">${AI_NOTE}</p>${paragraphs(persp, reports)}` : h`<p class="meta">How each outlet frames this, side by side, with what they agree and differ on.</p>${canMake ? makeButton(cluster.id, { kind: 'perspectives', tone: 'neutral', label: 'Compare the outlets with AI' }) : ''}`}
 </section>` : ''}
 <section aria-labelledby="reports-h"><h2 id="reports-h">The reports</h2>${sourceTable(reports)}</section>
