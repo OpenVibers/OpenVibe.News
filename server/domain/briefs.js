@@ -44,6 +44,14 @@ const SWEEP_WINDOW_MS = 72 * 3_600_000;
 const QUIET_SHARE = 0.5;
 // How many quiet stories' attempts sweep() remembers (one per cluster) before it forgets them all.
 const QUIET_TRIED_MAX = 5000;
+// The quiet pass reads its candidates this many at a time, and at most QUIET_SCAN of them a tick: more than it can
+// remember, so the ones it skips (tried already, too few independent outlets) never keep the rest from being read.
+const QUIET_PAGE = 200;
+const QUIET_SCAN = QUIET_TRIED_MAX + 1000;
+// A quiet brief's run that failed for good at this state of its reports: no cited text, a policy refusal, its input
+// refused. It is not asked again until they change. Any other failure (the provider down, AI restarted mid-run, the
+// reports changed meanwhile) is asked again on the next tick.
+const QUIET_FINAL = /^(brief\.nothing_cited$|policy\.|input\.)/;
 // latest() reads this many briefs at most to fill its list past the ones with nothing grounded left.
 const LATEST_SCAN = 1000;
 // A live report: what a brief may rest on (the same rule as q.reports; `?` is the published_at cutoff).
@@ -111,14 +119,19 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         // reports changed after the brief was written: a report withdrawn, moved or corrected leaves the cluster's
         // window_end where it was. A brief with source_basis compares it with its live reports now (a change in the same
         // millisecond as the brief counts too); one stored before it, by the cluster's clock. sweep() keeps those whose
-        // cited reports are gone or revised.
-        quiet: db.prepare(`SELECT b.*, c.updated_at AS cluster_updated_at_now, ${INDEPENDENCE('c.id')} AS independence, ${LIVE_SET('c.id')} AS live_now
-            FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
-            WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open'
-              AND (c.window_end IS NULL OR c.window_end < ?)
-              AND CASE WHEN b.source_basis IS NULL THEN b.cluster_updated_at IS DISTINCT FROM c.updated_at
-                       ELSE b.source_basis <> (SELECT COALESCE(string_agg(i.id || '@' || i.sources_revision::text, ',' ORDER BY i.id COLLATE "C"), '') FROM news_source_items i WHERE ${LIVE('c.id')}) END
-            ORDER BY c.updated_at DESC, c.id LIMIT 200`),
+        // cited reports are gone or revised. Only those with a report of its basis gone or at another revision, and with
+        // MIN_REPORTS live reports from MIN_OUTLETS outlet names, are read: what the sweep would skip for good never
+        // fills a page. Read a page at a time (sweepQuiet).
+        quiet: db.prepare(`SELECT * FROM (SELECT b.*, c.updated_at AS cluster_updated_at_now, ${OUTLETS('c.id')} AS outlets,
+                (SELECT count(*) FROM news_source_items i WHERE ${LIVE('c.id')}) AS reports_now, ${INDEPENDENCE('c.id')} AS independence, ${LIVE_SET('c.id')} AS live_now
+              FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
+             WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open'
+               AND (c.window_end IS NULL OR c.window_end < ?)
+               AND CASE WHEN b.source_basis IS NULL THEN b.cluster_updated_at IS DISTINCT FROM c.updated_at
+                        ELSE EXISTS (SELECT 1 FROM unnest(string_to_array(b.source_basis, ',')) AS w(x)
+                                      WHERE w.x NOT IN (SELECT i.id || '@' || i.sources_revision::text FROM news_source_items i WHERE ${LIVE('c.id')})) END) x
+            WHERE x.reports_now >= ? AND x.outlets >= ?
+            ORDER BY x.cluster_updated_at_now DESC, x.cluster_id LIMIT ? OFFSET ?`),
     };
     // Quiet stories already tried at this state of their cluster (cluster id -> its updated_at and live reports then,
     // each at its revision, so two changes within one millisecond are two states): a run that made
@@ -352,30 +365,37 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
      * another story or corrected. Their held-back text (ground()) is otherwise never written again, as no new report
      * brings the story back into the window. Only a brief that exists is rewritten (a quiet story never gets a first
      * one), and only while enough reports from enough independent outlets are left: below that, the page and the lists
-     * already drop it. Returns { made, aiDown }.
+     * already drop it. `limit` counts the runs asked for, made or not, so failing runs never take more of a tick.
+     * Returns { made, aiDown }.
      */
     async function sweepQuiet(limit) {
         let made = 0;
+        let tries = 0;
         if (limit <= 0) return { made, aiDown: false };
         const cutoff = cutoffNow();
         if (quietTried.size > QUIET_TRIED_MAX) quietTried.clear();
-        for (const row of await q.quiet.all(cutoff, cutoff, store.now() - SWEEP_WINDOW_MS, cutoff)) {
-            if (made >= limit) break;
-            const live = parseLive(row.live_now);
-            if (live.size < MIN_REPORTS || independentOf(parse(row.independence, [])) < MIN_OUTLETS) continue;
-            const held = ground(shape(row), live, row.source_basis);
-            if (!held.withdrawn && !held.corrected) continue;
-            const state = `${row.cluster_updated_at_now}|${row.live_now}`;
-            if (quietTried.get(row.cluster_id) === state) continue;
-            try {
-                await make(row.cluster_id, { kind: 'summary', tone: 'neutral' });
-                made += 1;
-                quietTried.set(row.cluster_id, state);
-            } catch (err) {
-                (log.warn || log.log)(`[News] brief for quiet ${row.cluster_id}: ${err.code || err.message}`);
-                if (String(err.code || '').startsWith('ai.')) return { made, aiDown: true };   // try again next tick
-                if (err.code !== 'brief.sources_changed') quietTried.set(row.cluster_id, state);   // changed: its new state is read next tick
+        for (let offset = 0; tries < limit && offset < QUIET_SCAN; offset += QUIET_PAGE) {
+            const rows = await q.quiet.all(cutoff, cutoff, cutoff, cutoff, store.now() - SWEEP_WINDOW_MS, cutoff, MIN_REPORTS, MIN_OUTLETS, QUIET_PAGE, offset);
+            for (const row of rows) {
+                if (tries >= limit) break;
+                const live = parseLive(row.live_now);
+                if (live.size < MIN_REPORTS || independentOf(parse(row.independence, [])) < MIN_OUTLETS) continue;
+                const held = ground(shape(row), live, row.source_basis);
+                if (!held.withdrawn && !held.corrected) continue;
+                const state = `${row.cluster_updated_at_now}|${row.live_now}`;
+                if (quietTried.get(row.cluster_id) === state) continue;
+                tries += 1;
+                try {
+                    await make(row.cluster_id, { kind: 'summary', tone: 'neutral' });
+                    made += 1;
+                    quietTried.set(row.cluster_id, state);
+                } catch (err) {
+                    (log.warn || log.log)(`[News] brief for quiet ${row.cluster_id}: ${err.code || err.message}`);
+                    if (String(err.code || '').startsWith('ai.')) return { made, aiDown: true };   // try again next tick
+                    if (QUIET_FINAL.test(String(err.code || ''))) quietTried.set(row.cluster_id, state);
+                }
             }
+            if (rows.length < QUIET_PAGE) break;
         }
         return { made, aiDown: false };
     }
