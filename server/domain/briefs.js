@@ -61,6 +61,21 @@ const parse = (v, d) => { try { return typeof v === 'string' ? JSON.parse(v) : (
 /** How many independent outlets reports come from: the rule a story's index gate uses (domain/publication.js support). */
 const independentOf = (reports) => normalize.independentSources(Array.isArray(reports) ? reports : []).length;
 
+// Breaking on /live: BREAKING_REPORTS or more reports in the last BREAKING_MS, from at least minOutlets independent
+// outlets by independentOf, the count a brief's eyebrow names (plan 201). One entity's burst of releases is one outlet.
+const BREAKING_MS = 2 * 3_600_000;
+const BREAKING_REPORTS = 3;
+/**
+ * Whether a wire cluster's items (clusters.wire) are breaking at `now`. An item needs its source_key: without it
+ * independentSources joins every such item into one outlet, so a missing field can only take the label away.
+ */
+function isBreaking(items, { now, minOutlets = 2 } = {}) {
+    const recent = (Array.isArray(items) ? items : []).filter((i) => i && i.published_at && now - Date.parse(i.published_at) <= BREAKING_MS);
+    if (recent.length < BREAKING_REPORTS) return false;
+    const reports = recent.map((i) => ({ id: i.id, source_key: i.source_key, duplicate_of: i.duplicate_of, outlet: i.outlet, canonical_url: i.canonical_url || i.url }));
+    return independentOf(reports) >= Math.max(1, Number(minOutlets) || 2);
+}
+
 function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     const MIN_OUTLETS = Math.max(1, Number(minOutlets) || 2);
     const db = store.db;
@@ -459,4 +474,4 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     return { TONES, TONE_TEXT, KINDS, MIN_REPORTS, MIN_OUTLETS, EDITOR_PRINCIPAL, get, make, sweep, editorReview, editorSweep, latest, review, reviewOf, reviewsOf, isApproved, pendingReviews, reviewed };
 }
 
-module.exports = { createBriefs, TONES, TONE_TEXT, MIN_REPORTS };
+module.exports = { createBriefs, TONES, TONE_TEXT, MIN_REPORTS, BREAKING_REPORTS, independentOf, isBreaking };
