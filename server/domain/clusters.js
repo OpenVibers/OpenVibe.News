@@ -150,7 +150,7 @@ function createClusters({ store, config, outbox }) {
                             VALUES (@id, @label, 'open', @split_from, @terms, @entities, @window_start, @window_end, @created_by, @now, @now)`),
         members: db.prepare("SELECT * FROM news_source_items WHERE cluster_id = ? ORDER BY first_seen_at, seq"),
         // The wire's members in one query for all its clusters; first_seen_at, seq keeps the stable order the sort relies on.
-        membersOfClusters: db.prepare(`SELECT cluster_id, id, headline, canonical_url, outlet, published_at, status, removed_at
+        membersOfClusters: db.prepare(`SELECT cluster_id, id, source_key, duplicate_of, headline, canonical_url, outlet, published_at, status, removed_at
             FROM news_source_items WHERE cluster_id = ANY(?) ORDER BY cluster_id, first_seen_at, seq`),
         // The reports common words are counted from (itemTime is checked in JS: published_at is text).
         pool: db.prepare("SELECT id, source_key, headline, summary, published_at, first_seen_at, updated_at FROM news_source_items WHERE status NOT IN ('removed','duplicate') AND first_seen_at >= ? AND id <> ?"),
@@ -303,7 +303,8 @@ function createClusters({ store, config, outbox }) {
                 if (i.status !== 'active' || i.removed_at || !i.canonical_url) continue;
                 if (i.published_at && Date.parse(i.published_at) > cutoff) continue;
                 if (!byCluster.has(i.cluster_id)) byCluster.set(i.cluster_id, []);
-                byCluster.get(i.cluster_id).push({ id: i.id, headline: i.headline, url: i.canonical_url, outlet: i.outlet, published_at: i.published_at });
+                // source_key and duplicate_of are never shown: Breaking counts independent outlets by them (domain/briefs.js).
+                byCluster.get(i.cluster_id).push({ id: i.id, source_key: i.source_key, duplicate_of: i.duplicate_of, headline: i.headline, url: i.canonical_url, outlet: i.outlet, published_at: i.published_at });
             }
             const out = [];
             for (const c of clusters) {

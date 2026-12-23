@@ -29,6 +29,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { renderPage } = require('../render/layout');
 const pages = require('../render/pages');
 const briefPages = require('../render/briefs');
+const { isBreaking } = require('../domain/briefs');
 const { socialCard } = require('../render/og-card');
 const access = require('../domain/access');
 const { csrfToken, checkCsrf } = require('../auth/forms');
@@ -150,11 +151,11 @@ function createPublicRoutes(ctx) {
                 title: null, description: HOME_DESCRIPTION, summary: SITE_SUMMARY,
                 decision: pageDecision(canonical, { empty: total === 0 && !wire.length && !stats.week, query: ['page'] }),
                 canonical, feeds, next: pager.next ? pager.next.href : null,
-                jsonLd: homePage.homeJsonLd({ abs: (p) => publication.abs(p), topics: topicList, outlets }),
+                jsonLd: homePage.homeJsonLd({ abs: (p) => publication.abs(p), topics: topicList, outlets, minOutlets: config.indexing && config.indexing.minIndependentSources }),
                 styles: [showcase.STYLESHEET], bodyClass: 'news-home',
                 body: homePage.homeBody({
                     items, pager, feeds, stats, wire: pages.wireSection(wire), wireClusters: wire, topics: topicList, tally, outlets,
-                    briefs: homeBriefs,
+                    briefs: homeBriefs, minOutlets: config.indexing && config.indexing.minIndependentSources,
                 }),
             }, { cacheable: true });
         }
@@ -264,10 +265,12 @@ function createPublicRoutes(ctx) {
     router.get('/live', wrap(async (req, res) => {
         const list = await clusters.wire({ limit: 40 });
         const now = store.now();
-        const breaking = new Set(list.filter((c) => c.items.filter((i) => i.published_at && now - Date.parse(i.published_at) <= 2 * 3_600_000).length >= 3).map((c) => c.id));
+        // The independent-outlet count a brief's eyebrow names, so one entity's burst of releases is not Breaking (plan 201).
+        const minOutlets = config.indexing && config.indexing.minIndependentSources;
+        const breaking = new Set(list.filter((c) => isBreaking(c.items, { now, minOutlets })).map((c) => c.id));
         const briefIds = new Set(briefs ? (await briefs.latest(200)).map((b) => b.cluster_id) : []);
         res.set('Refresh', '60');
-        send(req, res, 200, { title: 'Live', description: 'The newest reports from the sources OpenVibe.News follows, as they arrive, with what is breaking.', decision: noindex('/live'), canonical: `${config.baseUrl}/live`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.livePage({ clusters: list, briefIds, breaking }) }, { cacheable: true });
+        send(req, res, 200, { title: 'Live', description: 'The newest reports from the sources OpenVibe.News follows, as they arrive, with what is breaking.', decision: noindex('/live'), canonical: `${config.baseUrl}/live`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.livePage({ clusters: list, briefIds, breaking, minOutlets }) }, { cacheable: true });
     }));
 
     router.get('/topics', wrap(async (req, res) => {
