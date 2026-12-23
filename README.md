@@ -206,7 +206,9 @@ Sitemap entries carry lastmod from each story's latest publication or topic page
   sites on one shared host count once. A story on fewer independent sources is still published,
   listed and readable, but `noindex` with the reason `unsourced` (for example `1 of 2 sources`),
   so it is out of the sitemaps and its Search document says noindex. Setting the minimum to 1
-  restores the one-source gate.
+  restores the one-source gate. AI briefs count a cluster's live reports by the same rule: several
+  releases from one entity under different outlet names are one outlet, so they unlock no summary,
+  and the brief's page says they count as one.
 - JSON-LD `NewsArticle` from real fields only: headline, dates, the editors named in the
   revision's authorship (only when the Network name is known), the section (topic), the cited
   source URLs, and OpenVibe.News as publisher. Missing fields are omitted.

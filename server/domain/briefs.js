@@ -12,7 +12,9 @@
  *
  * Below minOutlets independent outlets (the market research's lesson from Ground News: withhold the summary when too
  * few distinct outlets covered a story) no summary is written, made or shown: the page lists the reports and says why.
- * It is the same number that decides whether a story may be indexed (config.indexing.minIndependentSources).
+ * It is the same number that decides whether a story may be indexed (config.indexing.minIndependentSources), and the
+ * outlets are counted the way a story's sources are (plan 201): normalize.independentSources joins reports that share a
+ * Sources source, a publisher's domain or an outlet, so several releases from one entity under different names are one.
  *
  * Only News' stored fields go to AI (headline, outlet, date, URL, and the short summary its terms allow). A paragraph the
  * model did not cite is dropped (clients/ai.js draftFromOutput) and listed as a gap; a run with no cited text makes no
@@ -20,6 +22,7 @@
  * changed is stale and is made again (the sweep for neutral summaries, the next reader's request for the rest).
  */
 
+const { normalize } = require('openvibe-publishing/ingest');
 const { draftFromOutput } = require('../clients/ai');
 const reviewKind = require('./review-kind');
 const { checkCapability, CAPABILITIES } = require('../auth/capabilities');
@@ -43,9 +46,15 @@ const LIVE = (cluster) => `i.cluster_id = ${cluster} AND i.status = 'active' AND
 // "id@sources_revision@upstream_updated_at" of each live report, sorted by id (parseLive): the first two parts are what a
 // brief was written from (migrations/0012_brief_basis.sql); the last dates a correction for a brief stored without them.
 const LIVE_SET = (cluster) => `(SELECT COALESCE(string_agg(i.id || '@' || i.sources_revision::text || '@' || COALESCE(i.upstream_updated_at, 0)::text, ',' ORDER BY i.id COLLATE "C"), '') FROM news_source_items i WHERE ${LIVE(cluster)})`;
+// Distinct outlet names: never fewer than the independent outlets, so a cheap first filter; INDEPENDENCE decides.
 const OUTLETS = (cluster) => `(SELECT count(DISTINCT i.outlet) FROM news_source_items i WHERE ${LIVE(cluster)})`;
+// What independence is judged on, for each live report (independentOf).
+const INDEPENDENCE_FIELDS = "json_build_object('id', i.id, 'source_key', i.source_key, 'canonical_url', i.canonical_url, 'outlet', i.outlet, 'duplicate_of', i.duplicate_of)";
+const INDEPENDENCE = (cluster) => `(SELECT COALESCE(json_agg(${INDEPENDENCE_FIELDS} ORDER BY i.id COLLATE "C"), '[]'::json) FROM news_source_items i WHERE ${LIVE(cluster)})`;
 
 const parse = (v, d) => { try { return typeof v === 'string' ? JSON.parse(v) : (v == null ? d : v); } catch { return d; } };
+/** How many independent outlets reports come from: the rule a story's index gate uses (domain/publication.js support). */
+const independentOf = (reports) => normalize.independentSources(Array.isArray(reports) ? reports : []).length;
 
 function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     const MIN_OUTLETS = Math.max(1, Number(minOutlets) || 2);
@@ -67,16 +76,16 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         reviewByKind: db.prepare('SELECT DISTINCT ON (reviewer_kind) * FROM news_brief_reviews WHERE cluster_id = ? AND kind = ? AND tone = ? ORDER BY reviewer_kind, id DESC'),
         reviewInsert: db.prepare(`INSERT INTO news_brief_reviews (cluster_id, kind, tone, brief_created_at, reviewer, reviewer_kind, decision, note, reviewed_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`),
-        pending: db.prepare(`SELECT b.*, c.label, c.window_end, c.updated_at AS cluster_updated_at_now, ${OUTLETS('c.id')} AS outlets, ${LIVE_SET('c.id')} AS live_now
+        pending: db.prepare(`SELECT b.*, c.label, c.window_end, c.updated_at AS cluster_updated_at_now, ${OUTLETS('c.id')} AS outlets, ${INDEPENDENCE('c.id')} AS independence, ${LIVE_SET('c.id')} AS live_now
             FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
             WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open'
             ORDER BY b.created_at, b.cluster_id LIMIT 1000`),
-        latest: db.prepare(`SELECT * FROM (SELECT b.*, c.label, c.window_end, ${OUTLETS('c.id')} AS outlets, ${LIVE_SET('c.id')} AS live_now
+        latest: db.prepare(`SELECT * FROM (SELECT b.*, c.label, c.window_end, ${OUTLETS('c.id')} AS outlets, ${INDEPENDENCE('c.id')} AS independence, ${LIVE_SET('c.id')} AS live_now
               FROM news_cluster_briefs b JOIN news_story_clusters c ON c.id = b.cluster_id
              WHERE b.kind = 'summary' AND b.tone = 'neutral' AND b.stub = false AND c.status = 'open') x
             WHERE x.outlets >= ? ORDER BY x.window_end DESC, x.created_at DESC, x.cluster_id LIMIT ? OFFSET ?`),
         // Open clusters active in the window with at least MIN_REPORTS live reports, newest activity first.
-        due: db.prepare(`SELECT c.id, c.updated_at, count(i.id) AS n, string_agg(i.id || '@' || i.sources_revision::text || '@' || COALESCE(i.upstream_updated_at, 0)::text, ',' ORDER BY i.id COLLATE "C") AS live FROM news_story_clusters c JOIN news_source_items i ON i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL AND (i.published_at IS NULL OR i.published_at <= ?)
+        due: db.prepare(`SELECT c.id, c.updated_at, count(i.id) AS n, string_agg(i.id || '@' || i.sources_revision::text || '@' || COALESCE(i.upstream_updated_at, 0)::text, ',' ORDER BY i.id COLLATE "C") AS live, json_agg(${INDEPENDENCE_FIELDS}) AS independence FROM news_story_clusters c JOIN news_source_items i ON i.cluster_id = c.id AND i.status = 'active' AND i.removed_at IS NULL AND (i.published_at IS NULL OR i.published_at <= ?)
             WHERE c.status = 'open' AND c.window_end >= ? GROUP BY c.id, c.updated_at, c.window_end HAVING count(i.id) >= ? AND count(DISTINCT i.outlet) >= ? ORDER BY c.window_end DESC LIMIT 200`),
     };
 
@@ -118,7 +127,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         if (!cluster) return null;
         const reports = await q.reports.all(cluster.id, cutoffNow());
         const row = await q.get.get(cluster.id, kind, tone);
-        const outlets = new Set(reports.map((r) => r.outlet)).size;
+        const outlets = independentOf(reports);
         const live = liveOf(reports);
         const brief = row ? ground(shape(row), live, row.source_basis) : null;
         // A brief citing a report that is gone or corrected is not current, whatever the counts say: an old approval no
@@ -212,8 +221,8 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     async function pendingReviews() {
         const items = [];
         const cutoff = cutoffNow();
-        for (const row of await q.pending.all(cutoff, cutoff)) {
-            if (Number(row.outlets) < MIN_OUTLETS) continue;
+        for (const row of await q.pending.all(cutoff, cutoff, cutoff)) {
+            if (Number(row.outlets) < MIN_OUTLETS || independentOf(parse(row.independence, [])) < MIN_OUTLETS) continue;
             if (!current(row, parseLive(row.live_now), row.cluster_updated_at_now)) continue;
             const brief = shape(row);
             const kinds = await reviewsOf(row.cluster_id);
@@ -241,8 +250,8 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     async function reviewed(limit = 1000) {
         const out = [];
         const cutoff = cutoffNow();
-        for (const row of await q.pending.all(cutoff, cutoff)) {
-            if (Number(row.outlets) < MIN_OUTLETS) continue;
+        for (const row of await q.pending.all(cutoff, cutoff, cutoff)) {
+            if (Number(row.outlets) < MIN_OUTLETS || independentOf(parse(row.independence, [])) < MIN_OUTLETS) continue;
             if (!current(row, parseLive(row.live_now), row.cluster_updated_at_now)) continue;
             const brief = shape(row);
             const review = await reviewOf(row.cluster_id);
@@ -261,9 +270,9 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         if (!cluster) throw Object.assign(new Error('No such cluster'), { code: 'cluster.not_found', status: 404 });
         const reports = await q.reports.all(cluster.id, cutoffNow());
         if (!reports.length) throw Object.assign(new Error('This cluster has no live reports'), { code: 'brief.no_reports', status: 422 });
-        const outlets = new Set(reports.map((r) => r.outlet));
-        if (kind === 'summary' && outlets.size < MIN_OUTLETS) throw Object.assign(new Error(`Only ${outlets.size === 1 ? 'one outlet has' : `${outlets.size} outlets have`} reported this; a summary needs ${MIN_OUTLETS}`), { code: 'brief.too_few_outlets', status: 422 });
-        if (kind === 'perspectives' && outlets.size < 2) throw Object.assign(new Error('Comparing how outlets frame it needs two outlets or more'), { code: 'brief.one_outlet', status: 422 });
+        const outlets = independentOf(reports);
+        if (kind === 'summary' && outlets < MIN_OUTLETS) throw Object.assign(new Error(`Only ${outlets === 1 ? 'one independent outlet has' : `${outlets} independent outlets have`} reported this; a summary needs ${MIN_OUTLETS}`), { code: 'brief.too_few_outlets', status: 422 });
+        if (kind === 'perspectives' && outlets < 2) throw Object.assign(new Error('Comparing how outlets frame it needs two outlets or more'), { code: 'brief.one_outlet', status: 422 });
         const workflow = kind === 'perspectives' ? 'news.compare_perspectives' : 'news.summarize_story';
         const result = await ai.run(workflow, { topic: cluster.label, tone: kind === 'summary' ? tone : null, sources: reports.map(asSource), followMs });
         const ids = reports.map((r) => r.id);
@@ -308,6 +317,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         let made = 0;
         for (const c of await q.due.all(cutoffNow(), store.now() - SWEEP_WINDOW_MS, MIN_REPORTS, MIN_OUTLETS)) {
             if (made >= limit) break;
+            if (independentOf(parse(c.independence, [])) < MIN_OUTLETS) continue;
             const row = await q.get.get(c.id, 'summary', 'neutral');
             if (current(row, parseLive(c.live), c.updated_at) && !await rewriteAfterRejection(c.id, row)) continue;
             try { await make(c.id, { kind: 'summary', tone: 'neutral' }); made += 1; } catch (err) {
@@ -374,9 +384,11 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         const cutoff = cutoffNow();
         const out = [];
         for (let offset = 0; out.length < want && offset < LATEST_SCAN; offset += page) {
-            const rows = await q.latest.all(cutoff, cutoff, MIN_OUTLETS, page, offset);
+            const rows = await q.latest.all(cutoff, cutoff, cutoff, MIN_OUTLETS, page, offset);
             for (const r of rows) {
-                const b = { ...ground(shape(r), parseLive(r.live_now), r.source_basis), label: r.label, window_end: Number(r.window_end), outlets: Number(r.outlets) };
+                const outlets = independentOf(parse(r.independence, []));
+                if (outlets < MIN_OUTLETS) continue;
+                const b = { ...ground(shape(r), parseLive(r.live_now), r.source_basis), label: r.label, window_end: Number(r.window_end), outlets };
                 if (b.paragraphs.length) out.push(b);
                 if (out.length >= want) break;
             }
