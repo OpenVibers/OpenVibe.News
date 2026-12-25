@@ -43,7 +43,7 @@ function load(env = process.env) {
 
         // OpenVibe.Network: SSO (OAuth2 authorization server), JWKS, client-credentials tokens.
         networkUrl: trim(env.OV_NETWORK_URL || 'https://openvibe.network'),
-        // The term registry the story linker reads (public, unauthenticated); defaults to Network.
+        // The term registry story bodies link from (openvibe-shared/ov-terms-linker); empty: Network's internal URL.
         termsUrl: trim(env.NEWS_TERMS_URL || ''),
         networkInternalUrl: trim(env.OV_NETWORK_INTERNAL_URL || 'http://127.0.0.1:4000'),
         oauth: {

@@ -37,17 +37,27 @@ const cache = require('openvibe-shared/cache-policy');
 const { SITE_SUMMARY } = require('./discovery');
 const homePage = require('../render/home');
 const { createHome } = require('../domain/home');
-const { createTermsLinker } = require('../terms-linker');
 
 // The front page in search results and share cards (≤ 160 characters).
 const HOME_DESCRIPTION = 'News you can check: AI briefs and stories where every paragraph links the reports it rests on, a live wire of public sources, and topic pages.';
 
 const PER_PAGE = 20;
 
+const STORY_BODY = '<div class="story-body">';
+
+/** The story body is the page's only public prose: headline, byline, sources table and notices stay as written. */
+function linkStoryBody(terms, html, options) {
+    const open = html.indexOf(STORY_BODY);
+    if (!terms || open < 0) return html;
+    const start = open + STORY_BODY.length;
+    const end = html.indexOf('</div>', start); // paragraphs hold <p>/<a>/<span> only: no nested div
+    if (end < 0) return html;
+    return html.slice(0, start) + terms.link(html.slice(start, end), options).html + html.slice(end);
+}
+
 function createPublicRoutes(ctx) {
     const { config, store, stories, publication, reading, topics, viewers, community, discussion, clusters, briefs, sharing } = ctx;
     const homeData = ctx.home || createHome({ store });
-    const termsLinker = createTermsLinker({ baseUrl: config.termsUrl || config.networkUrl });
     const router = express.Router();
     router.use(viewers.middleware({ services: false }));
 
@@ -354,8 +364,12 @@ function createPublicRoutes(ctx) {
             comments, signedIn, csrf: signedIn ? csrfToken(config, req.viewer) : '',
             loginUrl: `/auth/login?next=${encodeURIComponent(m.path)}`,
         });
-        // Registry terms link in the published body only; a preview reads exactly as written.
-        const body = preview ? storyHtml : await termsLinker.linkStoryBody(storyHtml, { self: m.url });
+        // Registry terms link in the body of a published, public, indexable story only: a preview reads
+        // exactly as written, and an editor's noindex keeps the story out of the link graph too.
+        const body = linkStoryBody(ctx.terms, storyHtml, {
+            self: m.url, public: !preview && story.audience === 'public' && story.state === 'published',
+            noindex: !decision.indexable, optOut: Boolean(story.noindex),
+        });
         send(req, res, 200, {
             title: m.retraction ? `Retracted: ${m.headline}` : m.headline,
             description: m.paragraphs[0] ? m.paragraphs[0].text.slice(0, 200) : undefined,
