@@ -43,6 +43,18 @@ const HOME_DESCRIPTION = 'News you can check: AI briefs and stories where every 
 
 const PER_PAGE = 20;
 
+const STORY_BODY = '<div class="story-body">';
+
+/** The story body is the page's only public prose: headline, byline, sources table and notices stay as written. */
+function linkStoryBody(terms, html, options) {
+    const open = html.indexOf(STORY_BODY);
+    if (!terms || open < 0) return html;
+    const start = open + STORY_BODY.length;
+    const end = html.indexOf('</div>', start); // paragraphs hold <p>/<a>/<span> only: no nested div
+    if (end < 0) return html;
+    return html.slice(0, start) + terms.link(html.slice(start, end), options).html + html.slice(end);
+}
+
 function createPublicRoutes(ctx) {
     const { config, store, stories, publication, reading, topics, viewers, community, discussion, clusters, briefs, sharing } = ctx;
     const homeData = ctx.home || createHome({ store });
@@ -345,6 +357,19 @@ function createPublicRoutes(ctx) {
         const cacheable = !preview && story.audience === 'public' && (story.state === 'published' || story.state === 'retracted');
         const comments = preview ? null : await commentsFor(req, story, m.headline);
         const signedIn = req.viewer.kind === 'user' && Boolean(req.viewer.subject);
+        const storyHtml = pages.storyPage(m, {
+            group, breadcrumbs: crumbs, jsonUrl: `${m.path}.json`,
+            editUrl: isEditor ? `/edit/stories/${story.id}` : null,
+            decisionNote: preview ? `preview of revision ${m.rev.number} · ${decision.robots}` : null,
+            comments, signedIn, csrf: signedIn ? csrfToken(config, req.viewer) : '',
+            loginUrl: `/auth/login?next=${encodeURIComponent(m.path)}`,
+        });
+        // Registry terms link in the body of a published, public, indexable story only: a preview reads
+        // exactly as written, and an editor's noindex keeps the story out of the link graph too.
+        const body = linkStoryBody(ctx.terms, storyHtml, {
+            self: m.url, public: !preview && story.audience === 'public' && story.state === 'published',
+            noindex: !decision.indexable, optOut: Boolean(story.noindex),
+        });
         send(req, res, 200, {
             title: m.retraction ? `Retracted: ${m.headline}` : m.headline,
             description: m.paragraphs[0] ? m.paragraphs[0].text.slice(0, 200) : undefined,
@@ -355,13 +380,7 @@ function createPublicRoutes(ctx) {
             styles: ['kit.css'],
             feeds: feedsFor('/'),
             jsonLd: preview ? [] : [reading.storyJsonLd(m), seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : m.url })))],
-            body: pages.storyPage(m, {
-                group, breadcrumbs: crumbs, jsonUrl: `${m.path}.json`,
-                editUrl: isEditor ? `/edit/stories/${story.id}` : null,
-                decisionNote: preview ? `preview of revision ${m.rev.number} · ${decision.robots}` : null,
-                comments, signedIn, csrf: signedIn ? csrfToken(config, req.viewer) : '',
-                loginUrl: `/auth/login?next=${encodeURIComponent(m.path)}`,
-            }),
+            body,
         }, { cacheable });
     }
 
