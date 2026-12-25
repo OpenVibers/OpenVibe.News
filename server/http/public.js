@@ -29,6 +29,7 @@ const ssr = require('openvibe-publishing/ssr');
 const { renderPage } = require('../render/layout');
 const pages = require('../render/pages');
 const briefPages = require('../render/briefs');
+const { isBreaking } = require('../domain/briefs');
 const { socialCard } = require('../render/og-card');
 const access = require('../domain/access');
 const { csrfToken, checkCsrf } = require('../auth/forms');
@@ -104,20 +105,15 @@ function createPublicRoutes(ctx) {
     // request on production (2026-11-20; thirty days of clusters matched to topics, the outlets, the briefs), for every
     // visitor: Cloudflare does not keep HTML and the 60 s Cache-Control is per browser. Its data is kept until anything it
     // reads changes (the newest change in each table: one 4 ms query) or the minute turns (its day and week counts).
+    // (domain/home.js version: what the page reads, as one string; it changes with each set the page lists.)
+    // A build is kept and served only when the key reads the same before and after it (plan 201): a build that read
+    // its rows before a report was withdrawn, moved or corrected and finishes after it is neither kept nor shown, and
+    // never replaces the page a newer build kept. Its reader gets the page built from the rows as they are now.
     let front = null;
-    const frontKey = store.db.prepare(`SELECT (SELECT max(updated_at) FROM news_source_items) AS items, (SELECT count(*) FROM news_source_items) AS item_n,
-        (SELECT max(updated_at) FROM news_story_clusters) AS clusters, (SELECT max(created_at) FROM news_cluster_briefs) AS briefs,
-        (SELECT count(*) FROM news_cluster_briefs) AS brief_n, (SELECT max(updated_at) FROM news_stories) AS stories,
-        (SELECT count(*) FROM news_stories) AS story_n, (SELECT max(updated_at) FROM news_topics) AS topics, (SELECT count(*) FROM news_topics) AS topic_n,
-        (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) FROM news_stories WHERE state IN ('published','retracted') AND audience = 'public') AS listed,
-        (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) FROM news_source_items WHERE status = 'active' AND removed_at IS NULL) AS live_items,
-        (SELECT md5(COALESCE(string_agg(id::text, ',' ORDER BY id), '')) FROM news_story_clusters WHERE status = 'open') AS open_clusters`);
-    // (The hashes are of the ids in each set the page lists: a story leaving Everyone, a report removed or a cluster
-    // closed changes its set without touching updated_at. The ids are text: a SUM threw on production and the page was
-    // never kept, 11-20.)
+    const frontKey = async () => `${Math.floor(store.now() / 60000)}|${await homeData.version()}`;
     async function frontPage() {
         let key;
-        try { key = `${Math.floor(store.now() / 60000)}|${Object.values((await frontKey.get()) || {}).join('|')}`; } catch (err) {
+        try { key = await frontKey(); } catch (err) {
             console.warn('[News] front page key unavailable, built every time:', err.message);
             return null;
         }
@@ -127,8 +123,11 @@ function createPublicRoutes(ctx) {
             reading.listItems(list.stories), clusters.wire({ limit: 8 }),
             Promise.all([homeData.stats(), briefs ? briefs.latest(12) : [], topics.list(), homeData.topicTally(), homeData.outlets()]),
         ]);
-        front = { key, list, items, wire, home };
         ctx.frontBuilds = (ctx.frontBuilds || 0) + 1;   // how many times it was built (the home test reads it)
+        let after;
+        try { after = await frontKey(); } catch { return null; }
+        if (after !== key) return front && front.key === after ? front : null;   // changed while it was built: built again
+        front = { key, list, items, wire, home };
         return front;
     }
 
@@ -154,11 +153,11 @@ function createPublicRoutes(ctx) {
                 title: null, description: HOME_DESCRIPTION, summary: SITE_SUMMARY,
                 decision: pageDecision(canonical, { empty: total === 0 && !wire.length && !stats.week, query: ['page'] }),
                 canonical, feeds, next: pager.next ? pager.next.href : null,
-                jsonLd: homePage.homeJsonLd({ abs: (p) => publication.abs(p), topics: topicList, outlets }),
+                jsonLd: homePage.homeJsonLd({ abs: (p) => publication.abs(p), topics: topicList, outlets, minOutlets: config.indexing && config.indexing.minIndependentSources }),
                 styles: [showcase.STYLESHEET], bodyClass: 'news-home',
                 body: homePage.homeBody({
                     items, pager, feeds, stats, wire: pages.wireSection(wire), wireClusters: wire, topics: topicList, tally, outlets,
-                    briefs: homeBriefs,
+                    briefs: homeBriefs, minOutlets: config.indexing && config.indexing.minIndependentSources,
                 }),
             }, { cacheable: true });
         }
@@ -260,7 +259,7 @@ function createPublicRoutes(ctx) {
         try {
             await briefs.make(id, { kind, tone, followMs: 0 });   // a reader waits for one answer, never minutes
         } catch (err) {
-            return res.redirect(303, `${back}failed=${encodeURIComponent(err.status === 422 ? err.message : 'OpenVibe.AI could not write it just now. Try again in a few minutes.')}`);
+            return res.redirect(303, `${back}failed=${encodeURIComponent(err.status === 422 || err.status === 409 ? err.message : 'OpenVibe.AI could not write it just now. Try again in a few minutes.')}`);
         }
         return res.redirect(303, `${back}made=1`);
     }));
@@ -268,10 +267,12 @@ function createPublicRoutes(ctx) {
     router.get('/live', wrap(async (req, res) => {
         const list = await clusters.wire({ limit: 40 });
         const now = store.now();
-        const breaking = new Set(list.filter((c) => c.items.filter((i) => i.published_at && now - Date.parse(i.published_at) <= 2 * 3_600_000).length >= 3).map((c) => c.id));
+        // The independent-outlet count a brief's eyebrow names, so one entity's burst of releases is not Breaking (plan 201).
+        const minOutlets = config.indexing && config.indexing.minIndependentSources;
+        const breaking = new Set(list.filter((c) => isBreaking(c.items, { now, minOutlets })).map((c) => c.id));
         const briefIds = new Set(briefs ? (await briefs.latest(200)).map((b) => b.cluster_id) : []);
         res.set('Refresh', '60');
-        send(req, res, 200, { title: 'Live', description: 'The newest reports from the sources OpenVibe.News follows, as they arrive, with what is breaking.', decision: noindex('/live'), canonical: `${config.baseUrl}/live`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.livePage({ clusters: list, briefIds, breaking }) }, { cacheable: true });
+        send(req, res, 200, { title: 'Live', description: 'The newest reports from the sources OpenVibe.News follows, as they arrive, with what is breaking.', decision: noindex('/live'), canonical: `${config.baseUrl}/live`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.livePage({ clusters: list, briefIds, breaking, minOutlets }) }, { cacheable: true });
     }));
 
     router.get('/topics', wrap(async (req, res) => {

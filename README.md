@@ -45,7 +45,9 @@ view. Stories stay editor-written (below); beside them News now has:
   (`news.compare_perspectives`, two outlets or more): made when a reader asks, with a POST from this site (five every ten
   minutes an address, 40 an hour in all), never by a link a crawler follows.
 - **Live** (`/live`): the newest reports as they arrive, grouped, refreshing itself every minute (`Refresh: 60`), with
-  **Breaking** on a subject three or more reports covered in the last two hours, and links to their AI briefs.
+  **Breaking** on a subject three or more reports from `NEWS_MIN_INDEPENDENT_SOURCES` (2) independent outlets covered
+  in the last two hours, and links to their AI briefs. Outlets are counted by the rule below, the count a brief's
+  "3 reports by 2 outlets" line names, so one entity's burst of releases is neither Breaking nor broad coverage.
 - Briefs and Live are `noindex` by default: they are AI text and other publishers' headlines, not News' writing. A person can review a brief (`POST /api/v1/briefs/:id/reviews`, the `/admin/review` queue); a reviewed summary brief with enough independent outlets becomes indexable and is listed in `/sitemaps/briefs.xml`. A remake after its cluster changes waits for a person again.
   `NEWS_AI_BRIEFS=off` turns briefs off.
 
@@ -206,7 +208,9 @@ Sitemap entries carry lastmod from each story's latest publication or topic page
   sites on one shared host count once. A story on fewer independent sources is still published,
   listed and readable, but `noindex` with the reason `unsourced` (for example `1 of 2 sources`),
   so it is out of the sitemaps and its Search document says noindex. Setting the minimum to 1
-  restores the one-source gate.
+  restores the one-source gate. AI briefs count a cluster's live reports by the same rule: several
+  releases from one entity under different outlet names are one outlet, so they unlock no summary,
+  and the brief's page says they count as one ("3 reports by 1 independent outlet, under 3 names").
 - JSON-LD `NewsArticle` from real fields only: headline, dates, the editors named in the
   revision's authorship (only when the Network name is known), the section (topic), the cited
   source URLs, and OpenVibe.News as publisher. Missing fields are omitted.
@@ -263,7 +267,7 @@ under [Grants the Network must hold](#grants-the-network-must-hold).
 
 - **PostgreSQL 18 and Valkey 9** (OpenVibe.Host `roles/data/`, ADR-035): every read and write is async through
   `openvibe-sdk/db`; Valkey holds the per-actor limit counters (optional: without `VALKEY_URL` they count per process).
-- **Packages** (pinned by release tarball): `openvibe-publishing` v1.12.3 (async PostgreSQL stores: revisions,
+- **Packages** (pinned by release tarball): `openvibe-publishing` v1.16.0 (async PostgreSQL stores: revisions,
   citations, authorship, seo (ai-summary and llms-full), index-hooks, ssr, taxonomy slugify, and the shared ingest/publication
   chassis: the Sources client, the change-cursor pull, the signed events consumer and the
   gate → document → outbox glue), `openvibe-contracts` v0.97.0,
@@ -450,8 +454,8 @@ First install (done once; kept for a rebuild):
 Part of the [OpenVibe network](https://openvibe.network). Built in the open by [OpenVibers](https://github.com/OpenVibers).
 
 <!-- versions:start -->
-- openvibe-contracts: v0.478.0
-- openvibe-sdk: v0.227.0
-- openvibe-shared: v4.477.0
-- openvibe-publishing: v1.12.3
+- openvibe-contracts: v0.496.0
+- openvibe-sdk: v0.246.0
+- openvibe-shared: v4.518.0
+- openvibe-publishing: v1.16.0
 <!-- versions:end -->

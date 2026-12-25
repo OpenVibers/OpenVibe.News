@@ -7,6 +7,7 @@
 const ssr = require('openvibe-publishing/ssr');
 const showcase = require('openvibe-shared/showcase');
 const { time, httpHref, storyList } = require('./pages');
+const { breakingRule } = require('./briefs');
 
 const { html: h, raw } = ssr;
 const { pickList, foldBlock } = require('./short');
@@ -16,13 +17,13 @@ const list = (xs) => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', 
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).replace(/\s+\S*$/, '')}…` : s);
 
 /** The questions the front page answers (shown, and given as FAQPage); the outlets one names today's outlets. */
-function faq(outlets) {
+function faq(outlets, minOutlets = 2) {
     const names = outlets.map((o) => o.outlet);
     return [
         { q: 'Who writes OpenVibe.News?', a: 'Two kinds of text, each labelled. AI briefs are written by OpenVibe.AI from the reports on one subject, with every paragraph linked to the reports it rests on. Stories are written by editors, and every paragraph cites its sources. The wire and the Live page show the outlets\' own headlines, linked to their reports.' },
         { q: 'Where do the reports come from?', a: `From public feeds that OpenVibe.Sources collects after checking each publisher's terms and robots.txt.${names.length ? ` In the last 30 days: ${list(names)}.` : ''} News keeps headlines, links and short summaries only, and links every report back to its publisher.` },
         { q: 'Can I change how a brief is told?', a: 'Yes. A brief comes in brief, summary or explained form. When two or more outlets reported on a subject, AI can also compare how each one puts it.' },
-        { q: 'What does Breaking mean?', a: 'On the Live page, Breaking marks a subject that three or more reports covered in the last two hours. The page refreshes itself every minute.' },
+        { q: 'What does Breaking mean?', a: `On the Live page, Breaking marks a subject that ${breakingRule(minOutlets)}. The page refreshes itself every minute.` },
         { q: 'Why are AI briefs not in search results?', a: 'No editor has reviewed them, so they are kept out of search engines until a person does. Editors\' stories and topic pages are indexed.' },
         { q: 'What happens when a story is wrong?', a: 'Corrections and retractions stay on the record. A story shows its correction history, and a retracted story stays up, labelled, with the reason.' },
     ];
@@ -50,11 +51,11 @@ function briefCard(b, i) {
 
 /**
  * o: items (editors' stories, page 1), pager, feeds, stats, briefs, wire (pages.wireSection HTML), topics (active),
- * tally (Map slug → { subjects, reports, newest }), outlets
+ * tally (Map slug → { subjects, reports, newest }), outlets, minOutlets (Breaking's independent outlets)
  */
 function homeBody(o) {
-    const { items, pager, feeds, stats, briefs = [], wire = '', wireClusters = [], topics = [], tally = new Map(), outlets = [] } = o;
-    const questions = faq(outlets);
+    const { items, pager, feeds, stats, briefs = [], wire = '', wireClusters = [], topics = [], tally = new Map(), outlets = [], minOutlets = 2 } = o;
+    const questions = faq(outlets, minOutlets);
     return String(h`${raw(showcase.hero({
         eyebrow: 'OpenVibe.News',
         title: 'Read news briefs and live reports,', accent: 'then open the original sources behind each claim.',
@@ -135,10 +136,10 @@ ${raw(foldBlock({
 }
 
 /** Structured data for the front page: the site, its topic pages as an ItemList (indexed pages), the questions shown. */
-function homeJsonLd({ abs, topics, outlets }) {
+function homeJsonLd({ abs, topics, outlets, minOutlets = 2 }) {
     const out = [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.News', url: abs('/') }];
     if (topics.length) out.push({ '@context': 'https://schema.org', '@type': 'ItemList', name: 'Topics on OpenVibe.News', numberOfItems: topics.length, itemListElement: topics.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, url: abs(`/topics/${t.slug}`) })) });
-    out.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq(outlets).map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
+    out.push({ '@context': 'https://schema.org', '@type': 'FAQPage', mainEntity: faq(outlets, minOutlets).map((f) => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })) });
     return out;
 }
 
