@@ -45,6 +45,9 @@ const PER_PAGE = 20;
 
 const STORY_BODY = '<div class="story-body">';
 
+/** A share lookup that threw (the story route): truthy, so the route asks canView instead of serving it as public. */
+const LOOKUP_FAILED = Object.freeze({ failed: true });
+
 /** The story body is the page's only public prose: headline, byline, sources table and notices stay as written. */
 function linkStoryBody(terms, html, options) {
     const open = html.indexOf(STORY_BODY);
@@ -413,8 +416,9 @@ function createPublicRoutes(ctx) {
             return notFound(req, res);
         }
         // A published story the owner narrowed: the share row decides, editors aside. A story from before
-        // sharing has no row, and was public.
-        const publishedRow = sharing ? await sharing.shareOf(story.id).catch(() => null) : null;
+        // sharing has no row, and was public. A lookup that failed is not "no row": the access check decides then,
+        // and its own failure refuses.
+        const publishedRow = sharing ? await sharing.shareOf(story.id).catch(() => LOOKUP_FAILED) : null;
         if (!editor && publishedRow && !await sharing.canView(req.viewer, story.id).catch(() => false)) {
             const row = await sharing.shareOf(story.id).catch(() => null);
             if (row && row.audience === 'people') {

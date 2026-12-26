@@ -23,7 +23,33 @@ const httpHref = (u) => { try { const x = new URL(String(u)); return x.protocol 
 // is counted once through OpenVibeViews.open. Only an item everyone may read carries either: never a draft, a
 // preview or a story its owner narrowed.
 const viewCount = raw('<span class="news-views" data-ov-view-count></span>');
-const VIEW_OPEN = `<script src="${ovServe.url('ov-views.js')}" defer></script><script>document.addEventListener('DOMContentLoaded',function(){var e=document.querySelector('[data-ov-view-open]'),v=window.OpenVibeViews,s=(e&&e.getAttribute('data-ov-view-open'))||'',a=s.indexOf(':'),b=s.indexOf(':',a+1);if(!v||typeof v.open!=='function'||a<1||b<=a+1)return;try{v.open({service:s.slice(0,a),kind:s.slice(a+1,b),id:s.slice(b+1),site:'news'});}catch(x){}},{once:true});</script>`;
+// The page's own open, run in the browser. A fresh load waits for the document (ov-views.js is deferred); a page that
+// openvibe-shared boost.js swapped in runs this once the document is long ready, so it opens at once. One open per shown
+// page (the element remembers it). Shared's open has no stop of its own: its visible-time clock ends on pagehide. So a
+// shown counted page is left by a real page load: its links skip boost (data-no-boost on <html>, which boost.js checks
+// with closest()), and Back or Forward to another address of this document reloads instead of swapping. A missing ref
+// or client opens nothing; a client that throws leaves the page as it is.
+function viewOpenClient() {
+    var d = document, w = window;
+    function go() {
+        var e = d.querySelector('[data-ov-view-open]');
+        if (!e || e.ovViewOpened) return;
+        e.ovViewOpened = true;
+        var s = e.getAttribute('data-ov-view-open') || '', a = s.indexOf(':'), b = s.indexOf(':', a + 1), v = w.OpenVibeViews;
+        if (!v || typeof v.open !== 'function' || a < 1 || b <= a + 1) return;
+        var here = w.location.pathname + w.location.search;
+        d.documentElement.setAttribute('data-no-boost', '');
+        w.addEventListener('popstate', function (ev) {
+            if (w.location.pathname + w.location.search === here) return;
+            ev.stopImmediatePropagation();
+            w.location.reload();
+        }, true);
+        try { v.open({ service: s.slice(0, a), kind: s.slice(a + 1, b), id: s.slice(b + 1), site: 'news' }); } catch (x) { return; }
+    }
+    if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', go, { once: true });
+    else go();
+}
+const VIEW_OPEN = `<script src="${ovServe.url('ov-views.js')}" defer></script><script>(${viewOpenClient})();</script>`;
 /** The attributes of a page's own counted item, its open call beside them. */
 const viewOpen = (ref) => h` data-ov-view="${ref}" data-ov-view-site="news" data-ov-view-open="${ref}"`;
 const cites = (ns) => h`<sup class="cites">${ns.map((n, i) => h`${i ? ',' : ''}<a href="#source-${n}" aria-label="source ${n}">${n}</a>`)}</sup>`;
