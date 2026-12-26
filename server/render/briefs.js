@@ -8,7 +8,7 @@
 const ssr = require('openvibe-publishing/ssr');
 const kit = require('openvibe-shared/kit');
 const ovServe = require('openvibe-shared/serve');
-const { time, httpHref } = require('./pages');
+const { time, httpHref, viewCount, viewOpen, VIEW_OPEN } = require('./pages');
 
 const { html: h, raw } = ssr;
 const TONES = [['brief', 'In brief'], ['neutral', 'Summary'], ['explained', 'Explained']];
@@ -72,11 +72,11 @@ function heldWhy(names, independent, minOutlets) {
  * One outlet's three reports are one outlet's account; a summary of it would read as more than it is.
  */
 function reportsOnlyPage({ cluster, reports, outlets, independent, minOutlets }) {
-    return String(h`<header class="site-header" data-ov-view="news:brief_reports:${cluster.id}" data-ov-view-site="news"><p class="eyebrow"><span class="badge badge-reports">Reports</span> ${coverage(reports, outlets, independent)}</p>
+    return String(h`<header class="site-header"${viewOpen(`news:brief_reports:${cluster.id}`)}><p class="eyebrow"><span class="badge badge-reports">Reports</span> ${coverage(reports, outlets, independent)} ${viewCount}</p>
 <h1>${storyName(cluster, reports)}</h1>
 <p class="meta brief-held">${heldWhy(outlets.length, independent, minOutlets)} Until then, here is what was reported, as each outlet put it.</p></header>
 <section aria-labelledby="reports-h"><h2 id="reports-h">The reports</h2>${sourceTable(reports)}</section>
-<p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>`);
+<p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>${raw(VIEW_OPEN)}`);
 }
 
 /** Whether part of a brief is held back (domain/briefs.js ground). */
@@ -118,7 +118,7 @@ function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake
         ? h`<span class="brief-tone on" aria-current="page">${label}</span>`
         : h`<a class="brief-tone" href="/briefs/${cluster.id}${t === 'neutral' ? '' : `?tone=${t}`}">${label}</a>`))}</nav>`;
     const persp = perspectives && !perspectives.stub && perspectives.paragraphs.length ? perspectives : null;
-    return String(h`<header class="site-header"${shown ? h` data-ov-view="news:brief:${cluster.id}" data-ov-view-site="news"` : h` data-ov-view="news:brief_unwritten:${cluster.id}" data-ov-view-site="news"`}><p class="eyebrow"><span class="badge badge-ai">AI brief</span> from ${coverage(reports, outlets, independent)}</p>
+    return String(h`<header class="site-header"${viewOpen(`news:${shown ? 'brief' : 'brief_unwritten'}:${cluster.id}`)}><p class="eyebrow"><span class="badge badge-ai">AI brief</span> from ${coverage(reports, outlets, independent)} ${viewCount}</p>
 <h1>${shown && shown.headline ? shown.headline : heldBack(shown) ? storyName(cluster, reports) : cluster.label}</h1>
 <p class="meta">${reviewed ? raw(reviewed) : ''}${AI_NOTE}</p>${url ? h`<p class="story-share"><button data-ov-save data-site="openvibe.news" data-kind="brief" data-id="${String(cluster.id)}" data-title="${shown && shown.headline ? shown.headline : cluster.label}" data-url="${url}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script></p>` : ''}</header>
 ${notice ? h`<p class="notice">${notice}</p>` : ''}
@@ -133,14 +133,14 @@ ${persp ? h`<p class="meta">${AI_NOTE}</p>${paragraphs(persp, reports)}` : h`<p 
 </section>` : ''}
 <section aria-labelledby="reports-h"><h2 id="reports-h">The reports</h2>${sourceTable(reports)}</section>
 ${shown && shown.gaps.length ? h`<details class="brief-gaps"><summary>What the AI left out (${shown.gaps.length})</summary><ul>${shown.gaps.map((g) => h`<li>${g}</li>`)}</ul></details>` : ''}
-<p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>`);
+<p class="meta"><a href="/briefs">All AI briefs</a> · <a href="/live">Live</a> · <a href="/wire">The wire</a></p>${raw(VIEW_OPEN)}`);
 }
 
 /** /briefs */
 function briefsIndex({ briefs }) {
     return String(h`<header class="site-header"><h1>AI briefs</h1><p class="lede">What the reports on a subject say, summarized by OpenVibe.AI with every paragraph linked to its reports, and labelled as AI. Editors' stories are on <a href="/">the front page</a>.</p></header>
 ${briefs.length ? h`<ol class="story-list">${briefs.map((b) => h`<li class="story-item" data-ov-view="news:brief:${b.cluster_id}" data-ov-view-site="news"><h2 class="story-item-title"><a href="/briefs/${b.cluster_id}">${b.headline || b.label}</a> <span class="badge badge-ai">AI</span></h2>
-<p class="meta">${time(b.window_end)} · from ${b.item_count} reports${b.outlets ? ` by ${b.outlets} outlets` : ''}</p>${b.paragraphs[0] ? h`<p class="summary">${b.paragraphs[0].text.slice(0, 280)}${b.paragraphs[0].text.length > 280 ? '…' : ''}</p>` : ''}</li>`)}</ol>`
+<p class="meta">${time(b.window_end)} ${viewCount} · from ${b.item_count} reports${b.outlets ? ` by ${b.outlets} outlets` : ''}</p>${b.paragraphs[0] ? h`<p class="summary">${b.paragraphs[0].text.slice(0, 280)}${b.paragraphs[0].text.length > 280 ? '…' : ''}</p>` : ''}</li>`)}</ol>`
         : raw(kit.empty({ icon: 'book', title: 'No briefs yet', text: 'One is written once two or more independent outlets have reported a subject.', action: { href: '/live', label: 'See the newest reports', icon: 'live' } }))}`);
 }
 

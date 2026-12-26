@@ -363,6 +363,8 @@ function createPublicRoutes(ctx) {
             decisionNote: preview ? `preview of revision ${m.rev.number} · ${decision.robots}` : null,
             comments, signedIn, csrf: signedIn ? csrfToken(config, req.viewer) : '',
             loginUrl: `/auth/login?next=${encodeURIComponent(m.path)}`,
+            // Views (render/pages.js): only a story everyone may read is counted and shows its number.
+            counted: cacheable,
         });
         // Registry terms link in the body of a published, public, indexable story only: a preview reads
         // exactly as written, and an editor's noindex keeps the story out of the link graph too.

@@ -15,6 +15,8 @@ h3 { font-size: 1.1rem; margin: 1.2rem 0 .4rem; }
 .lede { color: var(--text-secondary, #96a7c2); font-size: 1.1rem; }
 .meta, .byline, .empty { color: var(--text-muted, #7386a3); font-size: .9rem; }
 .small { font-size: .85rem; }
+/* The views place (render/pages.js viewCount): ov-views.js fills it with the eye and the number; until then it is empty and the line has no extra dot. */
+.news-views:not(:empty)::before { content: "\00b7"; }
 .badge { display: inline-block; font-size: .75rem; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border-light, #2c3d5c); color: var(--text-secondary); vertical-align: middle; }
 .badge-retracted { border-color: var(--danger, #ef4444); color: var(--danger-text, var(--danger, #ef4444)); }
 .story-list, .topic-list { list-style: none; padding: 0; }
