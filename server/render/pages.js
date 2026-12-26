@@ -17,14 +17,51 @@ const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }));
 // A source's link comes from a publisher through OpenVibe.Sources: only http(s) becomes a link (never javascript: or data:).
 const httpHref = (u) => { try { const x = new URL(String(u)); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; } };
+// Views (openvibe-shared ov-views.js; the owner 12-25: "add the views feature to everything else"): a card names its
+// item as news:<kind>:<id> (news:story, news:brief, the same ref wherever it is shown), and the place in its meta line
+// fills itself with the eye and Media's public number; nothing is drawn while the number is unknown. An opened page
+// is counted once through OpenVibeViews.open. Only an item everyone may read carries either: never a draft, a
+// preview or a story its owner narrowed.
+const viewCount = raw('<span class="news-views" data-ov-view-count></span>');
+// The page's own open, run in the browser. A fresh load waits for the document (ov-views.js is deferred); a page that
+// openvibe-shared boost.js swapped in runs this once the document is long ready, so it opens at once. One open per shown
+// page (the element remembers it). Shared's open has no stop of its own: its visible-time clock ends on pagehide. So a
+// shown counted page is left by a real page load: its links skip boost (data-no-boost on <html>, which boost.js checks
+// with closest()), and Back or Forward to another address of this document reloads instead of swapping. A missing ref
+// or client opens nothing; a client that throws leaves the page as it is.
+function viewOpenClient() {
+    var d = document, w = window;
+    function go() {
+        var e = d.querySelector('[data-ov-view-open]');
+        if (!e || e.ovViewOpened) return;
+        e.ovViewOpened = true;
+        var s = e.getAttribute('data-ov-view-open') || '', a = s.indexOf(':'), b = s.indexOf(':', a + 1), v = w.OpenVibeViews;
+        if (!v || typeof v.open !== 'function' || a < 1 || b <= a + 1) return;
+        var here = w.location.pathname + w.location.search;
+        d.documentElement.setAttribute('data-no-boost', '');
+        w.addEventListener('popstate', function (ev) {
+            if (w.location.pathname + w.location.search === here) return;
+            ev.stopImmediatePropagation();
+            w.location.reload();
+        }, true);
+        try { v.open({ service: s.slice(0, a), kind: s.slice(a + 1, b), id: s.slice(b + 1), site: 'news' }); } catch (x) { return; }
+    }
+    if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', go, { once: true });
+    else go();
+}
+const VIEW_OPEN = `<script src="${ovServe.url('ov-views.js')}" defer></script><script>(${viewOpenClient})();</script>`;
+/** The attributes of a page's own counted item, its open call beside them. */
+const viewOpen = (ref) => h` data-ov-view="${ref}" data-ov-view-site="news" data-ov-view-open="${ref}"`;
 const cites = (ns) => h`<sup class="cites">${ns.map((n, i) => h`${i ? ',' : ''}<a href="#source-${n}" aria-label="source ${n}">${n}</a>`)}</sup>`;
 
 function storyListItem(it, i = null) {
     // On the front page a phone picks one story at a time (the owner's short-pages rule): each story carries the
     // index its chip picks. The index is a number, so it needs no quotes.
-    return h`<li${i == null ? '' : ` data-i=${i}`} class="story-item${it.retracted ? ' retracted' : ''}" data-ov-view="news:story:${it.story.id}" data-ov-view-site="news">
+    // The lists read only Everyone's stories; a row that says otherwise is still not counted.
+    const counted = it.story.audience === 'public';
+    return h`<li${i == null ? '' : ` data-i=${i}`} class="story-item${it.retracted ? ' retracted' : ''}"${counted ? h` data-ov-view="news:story:${it.story.id}" data-ov-view-site="news"` : ''}>
 <h2 class="story-item-title"><a href="${it.url}">${it.headline}</a>${it.retracted ? h` <span class="badge badge-retracted">Retracted</span>` : ''}</h2>
-<p class="meta">${time(it.published_at)}${it.topic ? h` · <a href="${it.topic.url}">${it.topic.name}</a>` : ''} · ${it.sourceCount} ${it.sourceCount === 1 ? 'source' : 'sources'}${it.outlets.length ? h` (${it.outlets.join(', ')})` : ''}</p>
+<p class="meta">${time(it.published_at)}${counted ? h` ${viewCount}` : ''}${it.topic ? h` · <a href="${it.topic.url}">${it.topic.name}</a>` : ''} · ${it.sourceCount} ${it.sourceCount === 1 ? 'source' : 'sources'}${it.outlets.length ? h` (${it.outlets.join(', ')})` : ''}</p>
 ${it.lede ? h`<p class="summary">${it.lede}</p>` : ''}
 </li>`;
 }
@@ -61,7 +98,7 @@ function briefsSection(briefs, { lead = false } = {}) {
     return String(h`<section class="home-briefs" aria-labelledby="briefs-h">${lead ? '' : h`<h2 id="briefs-h">AI briefs</h2>`}
 <p class="meta"${lead ? raw(' id="briefs-h"') : ''}>What the reports on each subject say, summarized by OpenVibe.AI with every paragraph linked to its reports. Written by AI, not by an editor${lead ? '; stories by editors appear here first when they are published' : ''}.</p>
 <ol class="story-list">${briefs.map((b) => h`<li class="story-item" data-ov-view="news:brief:${b.cluster_id}" data-ov-view-site="news"><h3 class="story-item-title"><a href="/briefs/${b.cluster_id}">${b.headline || b.label}</a> <span class="badge">AI</span></h3>
-<p class="meta">${time(b.window_end)} · from ${b.item_count} reports</p>${b.paragraphs[0] ? h`<p class="summary">${b.paragraphs[0].text.length > 240 ? `${b.paragraphs[0].text.slice(0, 237)}…` : b.paragraphs[0].text}</p>` : ''}</li>`)}</ol>
+<p class="meta">${time(b.window_end)} ${viewCount} · from ${b.item_count} reports</p>${b.paragraphs[0] ? h`<p class="summary">${b.paragraphs[0].text.length > 240 ? `${b.paragraphs[0].text.slice(0, 237)}…` : b.paragraphs[0].text}</p>` : ''}</li>`)}</ol>
 <p><a href="/briefs">All AI briefs</a></p></section>`);
 }
 
@@ -181,7 +218,7 @@ ${x.replies && x.replies.length ? h`<ol class="replies">${x.replies.map(one)}</o
 }
 
 /** One story. */
-function storyPage(m, { group = 'number', breadcrumbs, jsonUrl, editUrl = null, decisionNote = null, comments = null, signedIn = false, csrf = '', loginUrl = '/auth/login' }) {
+function storyPage(m, { group = 'number', breadcrumbs, jsonUrl, editUrl = null, decisionNote = null, comments = null, signedIn = false, csrf = '', loginUrl = '/auth/login', counted = false }) {
     const notices = [];
     if (m.retraction) notices.push(h`<div class="retraction" role="alert"><h2>Retracted</h2><p>${m.retraction.note}</p><p class="meta">Retracted ${time(Date.parse(m.retraction.at))}. The story is kept here for the record and is not offered to search engines.</p></div>`);
     for (const u of m.upstream) {
@@ -189,12 +226,14 @@ function storyPage(m, { group = 'number', breadcrumbs, jsonUrl, editUrl = null, 
             ? h`Source ${u.n ? `[${u.n}]` : ''} (${u.outlet || 'a source'}) was removed by the source registry after publication. Editors are reviewing this story.`
             : h`Source ${u.n ? `[${u.n}]` : ''} (${u.outlet || 'a source'}) changed after publication. Editors are checking whether the text needs a correction.`}</p>`);
     }
+    // The views number stands with the author and the time in the byline; a named author's line leaves out the site's
+    // name (the navbar and the title say it), so the number fits a 390 px line.
     return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs))}
 <article class="story" data-story-id="${m.story.id}" data-revision="${m.rev.number}">
-<header data-ov-view="news:story:${m.story.id}" data-ov-view-site="news">
+<header${counted ? viewOpen(`news:story:${m.story.id}`) : ''}>
 ${raw(notices.join(''))}
 <h1>${m.headline}</h1>
-<p class="byline">${m.authors.length ? h`By ${m.authors.map((a) => a.name).join(', ')} · ` : ''}OpenVibe.News${m.first_published_at ? h` · ${time(Date.parse(m.first_published_at))}` : ''}${m.rev.number > 1 && m.first_published_at && Date.parse(m.updated_at) > Date.parse(m.first_published_at) + 60000 ? h` · updated ${time(Date.parse(m.updated_at))}` : ''}${m.topic ? h` · <a href="/topics/${m.topic.slug}">${m.topic.name}</a>` : ''}${m.story.state !== 'published' && m.story.state !== 'retracted' ? h` <span class="badge">${m.story.state}</span>` : ''}</p>
+<p class="byline">${m.authors.length ? h`By ${m.authors.map((a) => a.name).join(', ')}` : 'OpenVibe.News'}${m.first_published_at ? h` · ${time(Date.parse(m.first_published_at))}` : ''}${counted ? h` ${viewCount}` : ''}${m.rev.number > 1 && m.first_published_at && Date.parse(m.updated_at) > Date.parse(m.first_published_at) + 60000 ? h` · updated ${time(Date.parse(m.updated_at))}` : ''}${m.topic ? h` · <a href="/topics/${m.topic.slug}">${m.topic.name}</a>` : ''}${m.story.state !== 'published' && m.story.state !== 'retracted' ? h` <span class="badge">${m.story.state}</span>` : ''}</p>
 ${m.disclosure ? h`<p class="disclosure" role="note">${m.disclosure.long}</p>` : ''}
 <p class="story-share">${raw(kit.share({ title: m.headline, url: m.url, text: m.paragraphs[0] ? m.paragraphs[0].text.slice(0, 200) : '', kind: 'story', id: m.story.id }))} ${raw(kit.askAgent({ text: `About the story “${m.headline}” (${m.url}): ` }))} ${m.retraction ? '' : h`<button data-ov-save data-site="openvibe.news" data-kind="brief" data-id="${String(m.story.id)}" data-title="${m.headline}" data-url="${m.url}" hidden></button><script src="${ovServe.url('ov-save.js')}" defer></script>`}</p>
 </header>
@@ -208,7 +247,7 @@ ${m.corrections.length || m.retraction ? h`<ol>${m.corrections.map((c) => h`<li>
 </section>
 <footer class="story-footer"><p class="meta">Revision ${m.rev.number}${decisionNote ? h` · ${decisionNote}` : ''} · <a href="${jsonUrl}">JSON</a>${editUrl ? h` · <a href="${editUrl}">Edit</a>` : ''}</p></footer>
 </article>
-${raw(comments ? commentsSection(comments, { path: m.path, csrf, signedIn, loginUrl }) : '')}`);
+${raw(comments ? commentsSection(comments, { path: m.path, csrf, signedIn, loginUrl }) : '')}${counted ? raw(VIEW_OPEN) : ''}`);
 }
 
 /**
@@ -244,4 +283,4 @@ function message({ heading, text, action, status = null, icon = null, more = [] 
         report: code === 404 ? { href: 'https://openvibe.help/tickets/new?site=openvibe.news', label: 'Report a broken link' } : null });
 }
 
-module.exports = { home, topicsIndex, topicPage, storyPage, commentsSection, sharedGate, message, storyList, time, dateLabel, cites, httpHref, wireSection, wirePage };
+module.exports = { home, topicsIndex, topicPage, storyPage, commentsSection, sharedGate, message, storyList, time, dateLabel, cites, httpHref, wireSection, wirePage, viewCount, viewOpen, VIEW_OPEN };

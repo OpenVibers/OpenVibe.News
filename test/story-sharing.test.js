@@ -66,6 +66,33 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.ok(!card.text.includes('The LOOI bridge notes'), 'no headline in the refusal');
     });
 
+    await check('a failed share lookup is not "no row": a narrowed published story stays closed to strangers', async () => {
+        const narrowed = await make();
+        assert.strictEqual((await t.api(`/stories/${narrowed.id}/publish`, { json: {} })).status, 200);
+        await putShare(narrowed.id, { audience: 'people', members: [{ subject: { type: 'user', id: reader.subject }, role: 'viewer' }] });
+        const open = await make();
+        assert.strictEqual((await t.api(`/stories/${open.id}/publish`, { json: {} })).status, 200);
+        const slugOf = async (id) => (await t.db().prepare('SELECT slug FROM news_stories WHERE id = ?').get(id)).slug;
+        const [narrowedSlug, openSlug] = [await slugOf(narrowed.id), await slugOf(open.id)];
+        const shareOf = t.ctx.sharing.shareOf;
+        t.ctx.sharing.shareOf = async () => { throw new Error('shares table unavailable'); };
+        try {
+            for (const as of [stranger, undefined]) {
+                for (const path of [`/stories/${narrowedSlug}`, `/stories/${narrowedSlug}.json`]) {
+                    const r = await t.get(path, as ? { as } : {});
+                    assert.strictEqual(r.status, 404, `${path} for ${as ? 'a stranger' : 'a visitor'}`);
+                    assert.ok(!r.text.includes('SECRET-LOOI') && !r.text.includes('The LOOI bridge notes'), 'nothing of the story');
+                }
+            }
+            const member = await t.get(`/stories/${narrowedSlug}`, { as: reader });
+            assert.strictEqual(member.status, 200, 'the access check still lets a named reader in');
+            const everyone = await t.get(`/stories/${openSlug}`);
+            assert.strictEqual(everyone.status, 200, 'a story shared with everyone still opens');
+        } finally {
+            t.ctx.sharing.shareOf = shareOf;
+        }
+    });
+
     await check('the sheet offers the four audiences; the editor keeps reading the draft either way', async () => {
         const story = await make();
         const sheet = await share(story.id);
