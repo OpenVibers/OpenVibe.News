@@ -109,8 +109,8 @@ function briefPage({ cluster, reports, brief, fresh, tone, perspectives, canMake
     if (kinds.person && kinds.person.decision === 'approved') {
         reviewLabels.push(h`Reviewed by a person <time datetime="${new Date(kinds.person.reviewedAt).toISOString()}">${time(kinds.person.reviewedAt)}</time>.`);
     }
-    if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') {
-        reviewLabels.push(h`Checked by OpenVibe's AI editor <time datetime="${new Date(kinds.ai_editor.reviewedAt).toISOString()}">${time(kinds.ai_editor.reviewedAt)}</time>.`);
+    if (kinds.ai_editor?.decision === 'approved' && kinds.ai_editor.automaticCheck?.policy === 'publication-check-1') {
+        reviewLabels.push(h`Written with AI, checked automatically on <time datetime="${new Date(kinds.ai_editor.reviewedAt).toISOString()}">${new Date(kinds.ai_editor.reviewedAt).toISOString().slice(0, 10)}</time>.`);
     }
     const reviewed = reviewLabels.map((l) => `${l} `).join('');
     const shown = brief && !brief.stub ? brief : null;

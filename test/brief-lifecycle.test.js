@@ -15,6 +15,7 @@
  *   - a front page built from rows read before a correction is neither shown nor kept
  */
 const assert = require('assert');
+const { approveBrief } = require('./helpers/automatic-check');
 const { boot, check, done, launchReports } = require('./helpers/boot');
 
 let runs = 0;
@@ -31,9 +32,9 @@ const run = (output) => ({ status: 201, run: { id: `run_01J8Z3V9Q6N1X2Y3Z4A5B6C$
         await t.pull();
         const itemOf = async (sid) => await t.db().prepare('SELECT * FROM news_source_items WHERE sources_item_id = ?').get(sid);
         const clusterId = (await itemOf(reports.a.id)).cluster_id;
-        const approve = async (id) => { const r = await t.api(`/briefs/${id}/reviews`, { json: { kind: 'summary', tone: 'neutral', decision: 'approved' } }); assert.strictEqual(r.status, 201, r.text); };
+        const approve = (id) => approveBrief(t, id);
         const inSitemap = async (id) => (await t.get('/sitemaps/briefs.xml')).text.includes(`/briefs/${id}`);
-        const queued = async (id) => (await t.api('/review-queue')).json().items.some((i) => i.kind === 'ai_brief' && i.id === id);
+        const queued = async (id) => { const got = await t.ctx.briefs.get(id); return got.fresh && !t.ctx.briefs.isApproved(got.brief, await t.ctx.briefs.reviewOf(id)); };
         const menu = async () => (await t.get('/.well-known/openvibe-menu.json')).text;
         let dItem = null;
 

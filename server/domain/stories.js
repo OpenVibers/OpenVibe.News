@@ -235,7 +235,7 @@ function createStories({ store, config, publication, clusters, outbox, ai = null
         }
         const rec = publication.authorshipOf(rev) || { mode: 'human' };
         const ok = canPublish(rec, await publication.reviewOf(story, rev));
-        if (!ok.ok) out.push({ code: 'story.review_required', detail: `Revision ${rev.number} is ${rec.mode === 'hybrid' ? 'AI-assisted' : 'AI-generated'} (${ok.reason}): a person must review and approve it first` });
+        if (!ok.ok) out.push({ code: 'story.review_required', detail: `Revision ${rev.number} is ${rec.mode === 'hybrid' ? 'AI-assisted' : 'AI-generated'} (${ok.reason}): an independent automatic check must pass first` });
         if (!clean(rev.fields.headline, 300)) out.push({ code: 'story.no_headline', detail: 'The revision has no headline' });
         return out;
     }
@@ -587,32 +587,8 @@ function createStories({ store, config, publication, clusters, outbox, ai = null
          * oldest first, with the gate's reasons and the review path.
          */
         async pendingReviews() {
-            const rows = await db.prepare(`SELECT * FROM news_stories WHERE state = 'published' ORDER BY created_at, id LIMIT 1000`).all();
-            const items = [];
-            for (const story of rows) {
-                const head = await store.revisions.head(story.id);
-                const rev = story.state === 'published' && story.published_revision ? await store.revisions.get(story.id, story.published_revision) : head;
-                const rec = rev && rev.meta && rev.meta.authorship;
-                if (!rec || !(rec.mode === 'ai' || rec.mode === 'hybrid' || rec.stubProvider)) continue;
-                const kinds = await store.reviews.latestByKind(story.id, rev.number);
-                if (kinds.person) continue;   // a person's decision, approved or rejected, has been made
-                if (kinds.ai_editor && kinds.ai_editor.decision === 'approved') continue;   // the AI editor approved it
-                const ai = kinds.ai_editor;
-                const decision = await publication.decide(story, rev, { state: story.state });
-                if (decision && decision.indexable) continue;
-                items.push({
-                    site: 'news', kind: 'news_story', id: story.id,
-                    title: rev.fields.headline || story.working_headline || story.slug,
-                    revision: rev.number, state: story.state,
-                    url: publication.storyUrl(story), editUrl: `/edit/stories/${story.id}`,
-                    createdAt: new Date(rev.createdAt).toISOString(),
-                    reasons: decision.reasons.map((r) => ({ ...r, text: (seo.REASON_BY_CODE[r.code] || {}).description || r.code })),
-                    reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
-                    review: { method: 'POST', path: `/api/v1/stories/${encodeURIComponent(story.id)}/reviews` },
-                    ...(story.state !== 'published' ? { publish: { method: 'POST', path: `/api/v1/stories/${encodeURIComponent(story.id)}/publish` } } : {}),
-                });
-            }
-            return items.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+            // Source checks are automatic; publication consent is the existing editor's publish action.
+            return [];
         },
 
         /**

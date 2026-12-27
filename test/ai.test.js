@@ -8,6 +8,7 @@
  */
 const assert = require('assert');
 const contracts = require('openvibe-contracts');
+const { approve } = require('./helpers/automatic-check');
 const { boot, check, done, launchReports } = require('./helpers/boot');
 
 (async () => {
@@ -18,7 +19,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
     const story = (await t.api('/stories', { json: { cluster: clusterId, headline: 'Europa Clipper launch', topic: 'space' } })).json().story;
     const aiToken = t.network.serviceToken('ai', ['news.story.revise']);
     const aiHeaders = { 'x-ov-origin': 'ai' };
-    const wf = { id: 'news.summarize_story', runId: 'run_01J8Z3V9Q6N1X2Y3Z4A5B6C7D8', version: 1 };
+    const wf = { id: 'news.summarize_story', runId: 'run_01J8Z3V9Q6N1X2Y3Z4A5B6C7D8', version: 1, model: 'test-model' };
     const paragraphs = [
         { text: 'NASA launched the Europa Clipper spacecraft on a Falcon Heavy rocket from Kennedy Space Center, beginning a cruise of several years to Jupiter and its moon Europa.', sources: [reports.a.id, reports.b.id] },
         { text: 'According to NASA the spacecraft should arrive at Jupiter in 2030, after which it will make repeated close passes of Europa to study its ice shell and the ocean beneath.', sources: [reports.b.id] },
@@ -45,7 +46,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
     });
 
     let rev;
-    await check('an AI draft is an AI-generated revision that cannot be published before a person reviews it', async () => {
+    await check('an AI draft is an AI-generated revision that cannot be published before an independent source check', async () => {
         const r = await t.get(`/api/v1/stories/${story.id}/revisions`, { as: aiToken, headers: aiHeaders, json: { headline: 'Europa Clipper is on its way to Jupiter', paragraphs, expected_revision: 0, authorship: { workflow: wf } } });
         assert.strictEqual(r.status, 201, r.text);
         rev = r.json().revision;
@@ -77,14 +78,16 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.strictEqual(reader.status, 403, 'only an editor reviews');
     });
 
-    await check('after a person approves, it publishes with an AI disclosure; Search sees ai_generated', async () => {
+    await check('a human audit cannot bypass the automatic check; checked text publishes with an AI disclosure; Search sees ai_generated', async () => {
         let r = await t.api(`/stories/${story.id}/reviews`, { json: { revision: rev, decision: 'approved', note: 'Checked every claim against [1] and [2].' } });
         assert.strictEqual(r.status, 201, r.text);
+        assert.strictEqual((await t.api(`/stories/${story.id}/publish`, { json: { revision: rev } })).status, 409, 'human audit alone is not a source check');
+        await approve(t, story.id, rev);
         r = await t.api(`/stories/${story.id}/publish`, { json: { revision: rev } });
         assert.strictEqual(r.status, 200, r.text);
         const page = await t.get(`/stories/${story.slug}`);
         // One sentence, no internal workflow id (openvibe-publishing 1.9.0; UI note #1340 on the Blog, the same notice here).
-        assert.match(page.text, /<p class="disclosure" role="note">AI-generated from the story’s source items, reviewed by a person\.<\/p>/);
+        assert.match(page.text, /Written with AI, checked automatically on/);
         assert.doesNotMatch(page.text, /by workflow|news\.summarize_story/, 'no internal workflow id in the words');
         assert.match(page.text, /<meta name="robots" content="index, follow">/);
         const doc = (await t.events('news.index_document.upserted')).pop().payload;
@@ -94,7 +97,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.strictEqual(json.authorship.reviewed_by_person, true);
     });
 
-    await check('an editor’s edit of AI text is AI-assisted: it needs its own review before publication', async () => {
+    await check('an editor’s edit of AI text is AI-assisted: it needs its own automatic check before publication', async () => {
         let r = await t.api(`/stories/${story.id}/revisions`, { json: { body: `${paragraphs[0].text} [1, 2]\n\n${paragraphs[1].text} Arrival is planned for April 2030. [2]`, expected_revision: rev } });
         assert.strictEqual(r.status, 201, r.text);
         const n = r.json().revision;
@@ -103,10 +106,11 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         assert.strictEqual(r.status, 409);
         assert.match(r.json().detail, /AI-assisted/);
         await t.api(`/stories/${story.id}/reviews`, { json: { revision: n, decision: 'approved' } });
+        await approve(t, story.id, n);
         r = await t.api(`/stories/${story.id}/publish`, { json: { revision: n } });
         assert.strictEqual(r.status, 200, r.text);
         const page = await t.get(`/stories/${story.slug}`);
-        assert.match(page.text, /Written by a person with AI assistance.*Reviewed by a person\./);   // the notice is one sentence (1.9.0)
+        assert.match(page.text, /Written with AI, checked automatically on/);
     });
 
     await check('the AI seam: a run becomes a draft; uncited claims are dropped as gaps; only stored fields are sent', async () => {
@@ -129,7 +133,7 @@ const { boot, check, done, launchReports } = require('./helpers/boot');
         const edit = await t.get(`/edit/stories/${s2.id}`, { as: t.editor });
         assert.strictEqual(edit.status, 200, edit.text);
         assert.match(edit.text, /Ask OpenVibe.AI for a draft summary/);
-        assert.match(edit.text, /is AI-generated \(news.summarize_story\)\. Read it against the sources before approving/);
+        assert.match(edit.text, /checked automatically/);
         assert.match(edit.text, /What the AI draft could not support/);
         const csrf = t.csrf(t.editor);
         const rv = await t.get(`/edit/stories/${s2.id}/review`, { as: t.editor, form: { _csrf: csrf, revision: String(head.revision), decision: 'approved', note: '' } });

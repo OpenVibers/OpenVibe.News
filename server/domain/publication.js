@@ -38,12 +38,12 @@ const OWNER = 'news';
  * that revision.
  */
 function gateAuthorship(rec, review) {
-    const reviewed = reviewKind.approved(review);
+    const reviewed = reviewKind.isAiEditorReview(review);
     return { authorship: { mode: rec.mode === 'hybrid' ? 'ai' : rec.mode, reviewed }, ...(rec.stubProvider ? { stubProvider: true } : {}) };
 }
 function canPublish(rec, review) {
-    if (rec.mode === 'hybrid' && !reviewKind.approved(review)) return { ok: false, reason: 'ai_assisted_unreviewed' };
-    if (authorship.needsReview(rec, EDITORIAL_REVIEW) && !reviewKind.approved(review)) return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
+    if (rec.mode === 'hybrid' && !reviewKind.isAiEditorReview(review)) return { ok: false, reason: 'ai_assisted_unreviewed' };
+    if (authorship.needsReview(rec, EDITORIAL_REVIEW) && !reviewKind.isAiEditorReview(review)) return { ok: false, reason: rec.mode === 'ai' ? 'ai_generated_unreviewed' : 'stub_provider' };
     return { ok: true, reason: null };
 }
 /**
@@ -53,6 +53,10 @@ function canPublish(rec, review) {
 function disclosure(rec, kinds = { person: null, ai_editor: null }) {
     const d = rec ? authorship.disclosure(rec, null) : null;
     if (!d) return null;
+    if (['ai', 'hybrid'].includes(rec?.mode)) {
+        const label = reviewKind.aiEditorLabel(kinds.ai_editor);
+        return { ...d, long: label || 'Written with AI; automatic check pending.', reviewed: Boolean(label) };
+    }
     const person = reviewKind.isPersonReview(kinds.person);
     const ai = reviewKind.aiEditorLabel(kinds.ai_editor);
     const hybrid = rec.mode === 'hybrid';
@@ -85,7 +89,7 @@ function createPublication({ store, config, outbox, indexnow }) {
     const feedId = (story) => `tag:openvibe.news,2026:story/${story.id}`;   // stable across slug changes
 
     const authorshipOf = (rev) => (rev && rev.meta && rev.meta.authorship) || null;
-    const reviewOf = async (story, rev) => (rev ? await store.reviews.latest(story.id, rev.number) : null);
+    const reviewOf = async (story, rev) => (rev ? (await store.reviews.latestByKind(story.id, rev.number)).ai_editor : null);
     /** The review of each kind for one revision: { person, ai_editor }. */
     const reviewsOf = async (story, rev) => (rev ? await store.reviews.latestByKind(story.id, rev.number) : { person: null, ai_editor: null });
     const paragraphsOf = (rev) => (rev && rev.fields && Array.isArray(rev.fields.paragraphs) ? rev.fields.paragraphs : []);
@@ -215,7 +219,7 @@ function createPublication({ store, config, outbox, indexnow }) {
                 const topic = await topicOf(story);
                 event = await glue.publication(store.db, {
                     type: 'story', action, id: story.id, revision: story.published_revision || 0,
-                    actor: actorRef(actor), document: doc, decision, traceparent,
+                    actor: ['ai', 'hybrid'].includes(doc.authorship?.mode) ? actorRef({ kind: 'service', service: 'svc:news' }) : actorRef(actor), document: doc, decision, traceparent,
                     extra: { ...(topic ? { topic: topic.slug } : {}), ...extra },
                 });
             }

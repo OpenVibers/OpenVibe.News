@@ -111,12 +111,13 @@ async function createApp(opts = {}) {
     });
     const viewers = createViewerResolver({ auth, config, people });
     const briefs = createBriefs({ store, ai: config.briefs.enabled ? ai : null, log, minOutlets: config.indexing && config.indexing.minIndependentSources });
-    const worker = createWorker({ config, ingest, outbox, briefs, log });
+    const automaticChecks = require('./domain/automatic-revisions').createAutomaticRevisions({ store, config, publication, fetchImpl, log, site: 'news' });
+    const worker = createWorker({ automaticChecks, config, ingest, outbox, briefs, log });
 
     // Registry terms for published story bodies: the shared linker reads Network's /api/v1/terms in the
     // background and keeps its last good copy; a render never waits on it.
     const terms = createLinker({ url: config.termsUrl || config.networkInternalUrl, site: 'news', log });
-    const ctx = { config, store, accountData, accountSend, outbox, publication, clusters, sources, ai, community, discussion, ingest, stories, topics, people, reading, auth, viewers, worker, indexnow, briefs, sharing, terms };
+    const ctx = { automaticChecks, config, store, accountData, accountSend, outbox, publication, clusters, sources, ai, community, discussion, ingest, stories, topics, people, reading, auth, viewers, worker, indexnow, briefs, sharing, terms };
 
     const app = express();
     // GET /openapi.json (SEO-3): this service's public API as OpenAPI 3.1, generated from the contracts

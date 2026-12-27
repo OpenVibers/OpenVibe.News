@@ -48,7 +48,7 @@ view. Stories stay editor-written (below); beside them News now has:
   **Breaking** on a subject three or more reports from `NEWS_MIN_INDEPENDENT_SOURCES` (2) independent outlets covered
   in the last two hours, and links to their AI briefs. Outlets are counted by the rule below, the count a brief's
   "3 reports by 2 outlets" line names, so one entity's burst of releases is neither Breaking nor broad coverage.
-- Briefs and Live are `noindex` by default: they are AI text and other publishers' headlines, not News' writing. A person can review a brief (`POST /api/v1/briefs/:id/reviews`, the `/admin/review` queue); a reviewed summary brief with enough independent outlets becomes indexable and is listed in `/sitemaps/briefs.xml`. A remake after its cluster changes waits for a person again.
+- Briefs and Live are `noindex` by default: they are AI text and other publishers' headlines, not News' writing. An independent automatic source check opens an eligible summary brief to search and `/sitemaps/briefs.xml`. A remake after its cluster changes requires a new check. See [automatic checks](docs/automatic-checks.md).
   `NEWS_AI_BRIEFS=off` turns briefs off.
 
 ## Owns
@@ -170,7 +170,7 @@ Other tables in the same database:
     `OV_AI_INTERNAL_URL` is set). Only News' stored fields are sent. Claims the model did not cite
     are dropped and listed as gaps. A failed run makes no text. AI never creates perspective labels.
   - AI-generated revisions, and AI-assisted ones (an editor's edit of AI text), cannot be published
-    and are hidden from indexes until a person (`usr_`) records an approving review of that
+    and are hidden from indexes until an independent automatic source check approves that
     revision. Stub-provider output is held too. The disclosure is on the page, in the JSON and in
     the Search document.
   - With no AI configured, editors write every story from the source items.

@@ -40,7 +40,7 @@ function why(reason) {
 function dashboard({ clusters, stories, flags, runs, sources, cursor, csrf, message, aiEnabled, pullOn, shareDefault = 'private' }) {
     return String(h`<h1>Editor desk</h1>
 ${flash(message)}
-<p class="meta">Stories are written by editors from source items. Nothing is published until an editor publishes it${aiEnabled ? '; AI drafts wait for a person’s review' : ''}.</p>
+<p class="meta">Stories are written by editors from source items. Nothing is published until an editor publishes it${aiEnabled ? '; AI drafts receive an independent automatic source check' : ''}.</p>
 <form method="post" action="/edit/share-default" class="card">${csrfField(csrf)}
 <label>New story drafts ${select('audience', [['private', 'Only me'], ['people', 'Specific people']], shareDefault)}</label>
 <label><input type="checkbox" name="apply" value="1"> Apply to all my existing drafts</label>
@@ -110,7 +110,7 @@ ${head ? h`<input type="hidden" name="expectedRevision" value="${head.number}">`
 <button type="submit">Save revision</button></form>
 ${aiEnabled ? h`<form method="post" action="/edit/stories/${story.id}/ai" class="inline">${csrfField(csrf)}<input type="hidden" name="workflow" value="news.summarize_story"><button type="submit">Ask OpenVibe.AI for a draft summary</button></form>
 <form method="post" action="/edit/stories/${story.id}/ai" class="inline">${csrfField(csrf)}<input type="hidden" name="workflow" value="news.compare_perspectives"><button type="submit">Ask OpenVibe.AI to compare perspectives</button></form>
-<p class="meta">AI output arrives as a draft revision marked AI-generated; it cannot be published until a person approves it below.</p>` : ''}
+<p class="meta">AI output arrives as a draft revision and is checked automatically against its sources by a different model before it can be published.</p>` : ''}
 </section>
 
 <section class="card"><h2>Sources</h2>
@@ -138,9 +138,7 @@ ${timeline.length ? h`<ul>${timeline.map((t) => h`<li>${t.occurred_on} — ${t.t
 </section>
 
 <section class="card"><h2>Publish</h2>
-${needsReview ? h`<form method="post" action="/edit/stories/${story.id}/review">${csrfField(csrf)}<input type="hidden" name="revision" value="${head.number}">
-<p>Revision ${head.number} is ${rec.mode === 'ai' ? 'AI-generated' : 'AI-assisted'} (${rec.workflow ? rec.workflow.id : 'workflow'}). Read it against the sources before approving.</p>
-${select('decision', [['approved', 'Approve: I checked every claim against its sources'], ['rejected', 'Reject']], 'approved')}<label for="review-note">Note</label><input id="review-note" name="note" maxlength="500"><button type="submit">Record review</button></form>` : ''}
+${needsReview ? h`<p>Revision ${head.number} was written with AI. A different model checks it against the sources automatically, with one repair if needed. No review button is needed.</p>` : ''}
 ${story.state !== 'retracted' && head ? h`<form method="post" action="/edit/stories/${story.id}/publish">${csrfField(csrf)}
 <label for="pub-rev">Revision</label>${select('revision', revisions.map((r) => [String(r.number), `${r.number}${r.number === story.published_revision ? ' (published)' : ''} · ${r.createdAt.slice(0, 16).replace('T', ' ')}${r.meta.system ? ' · system' : ''}${r.meta.authorship && r.meta.authorship.mode !== 'human' ? ` · ${r.meta.authorship.mode}` : ''}`]), String(head.number))}
 <label for="correction-kind">With a public note</label>${select('correctionKind', [['', '— none —'], ['correction', 'Correction'], ['update', 'Update']], '')}

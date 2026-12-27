@@ -37,7 +37,8 @@ const EDITOR_PER_TICK = 8;
 const EDITOR_PRINCIPAL = 'svc:news.ai-editor';
 // A brief the AI editor rejected is written again, at most this many times for the same story (12-09: a rejected
 // brief otherwise stayed out of search until a person reviewed it). A person's decision is never overridden.
-const REMAKES_AFTER_REJECTION = 2;
+const modelKey = (s) => String(s || '').toLowerCase().split('/').pop().replace(/^(openai|anthropic|google):/, '');
+const plainText = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const SWEEP_WINDOW_MS = 72 * 3_600_000;
 // Plan 201: the share of a tick for briefs of stories quiet for longer than SWEEP_WINDOW_MS (at least one), so a
 // backlog of them never keeps the recent stories waiting.
@@ -95,7 +96,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (cluster_id, kind, tone) DO UPDATE SET headline = excluded.headline, paragraphs = excluded.paragraphs, source_ids = excluded.source_ids,
                 gaps = excluded.gaps, run_id = excluded.run_id, model = excluded.model, stub = excluded.stub, item_count = excluded.item_count,
-                cluster_updated_at = excluded.cluster_updated_at, created_at = excluded.created_at, source_basis = excluded.source_basis`),
+                cluster_updated_at = excluded.cluster_updated_at, created_at = excluded.created_at, source_basis = excluded.source_basis, check_repairs = 0, check_expires_at = NULL, check_lease_until = 0, check_dropped = false`),
         // The cluster's row, locked until the brief is written: an ingest or a split that changes its reports recomputes
         // this row in the same transaction, so it waits for the write, or the write waits for it and sees its reports.
         lock: db.prepare("SELECT id, updated_at FROM news_story_clusters WHERE id = ? AND status = 'open' FOR UPDATE"),
@@ -187,7 +188,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     function shape(row) {
         return {
             cluster_id: row.cluster_id, kind: row.kind, tone: row.tone, headline: row.headline || null,
-            paragraphs: parse(row.paragraphs, []), source_ids: parse(row.source_ids, []), gaps: parse(row.gaps, []),
+            paragraphs: row.check_dropped ? [] : parse(row.paragraphs, []), source_ids: parse(row.source_ids, []), gaps: parse(row.gaps, []),
             run_id: row.run_id || null, model: row.model || null, stub: Boolean(row.stub), item_count: Number(row.item_count), created_at: Number(row.created_at),
         };
     }
@@ -214,7 +215,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         return { ...brief, headline: null, paragraphs: kept, gaps: [], withdrawn: gone.length, corrected: corrected.length, held: brief.paragraphs.length - kept.length };
     }
 
-    const reviewShape = (r) => (r ? { id: Number(r.id), clusterId: r.cluster_id, kind: r.kind, tone: r.tone, briefCreatedAt: Number(r.brief_created_at), reviewer: r.reviewer, reviewerKind: r.reviewer_kind === reviewKind.AI_EDITOR ? reviewKind.AI_EDITOR : reviewKind.PERSON, decision: r.decision, note: r.note, reviewedAt: Number(r.reviewed_at) } : null);
+    const reviewShape = (r) => (r ? { id: Number(r.id), clusterId: r.cluster_id, kind: r.kind, tone: r.tone, briefCreatedAt: Number(r.brief_created_at), reviewer: r.reviewer, reviewerKind: r.reviewer_kind === reviewKind.AI_EDITOR ? reviewKind.AI_EDITOR : reviewKind.PERSON, decision: r.decision, note: r.note, automaticCheck: r.automatic_check || null, reviewedAt: Number(r.reviewed_at) } : null);
 
     /**
      * The AI editor records a review as itself: a first-party service principal (svc:…) with no
@@ -241,7 +242,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
 
     /** An approval counts only for the exact brief it reviewed (a remake changes created_at). */
     function isApproved(brief, review) {
-        return Boolean(brief && review && review.decision === 'approved' && Number(review.briefCreatedAt) === Number(brief.created_at));
+        return Boolean(brief && review && review.decision === 'approved' && review.reviewerKind === 'ai_editor' && review.automaticCheck?.policy === 'publication-check-1' && Number(review.briefCreatedAt) === Number(brief.created_at));
     }
 
     /**
@@ -267,33 +268,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
      * ai_editor decision is named in `reviewed`: its approval publishes and indexes the brief and
      * leaves the queue; its rejection stays until a person decides.
      */
-    async function pendingReviews() {
-        const items = [];
-        const cutoff = cutoffNow();
-        for (const row of await q.pending.all(cutoff, cutoff, cutoff)) {
-            if (Number(row.outlets) < MIN_OUTLETS || independentOf(parse(row.independence, [])) < MIN_OUTLETS) continue;
-            if (!current(row, parseLive(row.live_now), row.cluster_updated_at_now)) continue;
-            const brief = shape(row);
-            const kinds = await reviewsOf(row.cluster_id);
-            const forThisText = (r) => Boolean(r && Number(r.briefCreatedAt) === Number(brief.created_at));
-            if (forThisText(kinds.person)) continue;   // a person's decision, approved or rejected, for this exact text
-            const ai = forThisText(kinds.ai_editor) ? kinds.ai_editor : null;
-            if (ai && ai.decision === 'approved') continue;   // the AI editor approved it: published and indexable
-            items.push({
-                site: 'news', kind: 'ai_brief', id: row.cluster_id,
-                title: brief.headline || row.label, revision: null,
-                url: `/briefs/${row.cluster_id}`,
-                createdAt: new Date(brief.created_at).toISOString(),
-                reasons: [
-                    { code: 'ai_generated_unreviewed', effect: 'noindex', detail: 'a person has not reviewed this brief', text: 'AI-written and not reviewed by a person.' },
-                    { code: 'noindex_requested', effect: 'noindex', detail: 'briefs are noindex until reviewed', text: 'An editor asked for it to stay out of search engines until a person reviews it.' },
-                ],
-                reviewed: ai ? { kind: reviewKind.AI_EDITOR, decision: ai.decision, by: ai.reviewer, at: ai.reviewedAt, label: reviewKind.aiEditorVerdict(ai) } : null,
-                review: { method: 'POST', path: `/api/v1/briefs/${encodeURIComponent(row.cluster_id)}/reviews` },
-            });
-        }
-        return items;
-    }
+    async function pendingReviews() { return []; }
 
     /** Reviewed briefs that still match their review, newest review first, for the sitemap. */
     async function reviewed(limit = 1000) {
@@ -312,7 +287,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     }
 
     /** Make (or remake) one brief. Throws the AI client's error when the run fails; makes nothing without cited text. */
-    async function make(clusterId, { kind = 'summary', tone = 'neutral', followMs = null } = {}) {
+    async function make(clusterId, { kind = 'summary', tone = 'neutral', followMs = null, repair = null } = {}) {
         if (!ai || !ai.enabled) throw Object.assign(new Error('OpenVibe.AI is not configured on this server'), { code: 'ai.not_configured', status: 503 });
         if (!KINDS.includes(kind) || !TONES.includes(tone)) throw Object.assign(new Error('kind or tone not known'), { code: 'brief.invalid', status: 422 });
         const cluster = await q.cluster.get(clusterId);
@@ -322,10 +297,13 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
         const outlets = independentOf(reports);
         if (kind === 'summary' && outlets < MIN_OUTLETS) throw Object.assign(new Error(`Only ${outlets === 1 ? 'one independent outlet has' : `${outlets} independent outlets have`} reported this; a summary needs ${MIN_OUTLETS}`), { code: 'brief.too_few_outlets', status: 422 });
         if (kind === 'perspectives' && outlets < 2) throw Object.assign(new Error('Comparing how outlets frame it needs two outlets or more'), { code: 'brief.one_outlet', status: 422 });
-        const workflow = kind === 'perspectives' ? 'news.compare_perspectives' : 'news.summarize_story';
-        const result = await ai.run(workflow, { topic: cluster.label, tone: kind === 'summary' ? tone : null, sources: reports.map(asSource), followMs });
+        const workflow = repair ? 'news.repair_brief' : kind === 'perspectives' ? 'news.compare_perspectives' : 'news.summarize_story';
+        const result = await ai.run(workflow, { topic: cluster.label, tone: kind === 'summary' ? tone : null, sources: reports.map(asSource), followMs, ...(repair ? { headline: repair.headline || cluster.label, paragraphs: repair.paragraphs, reason: repair.reason } : {}) });
+        if (repair && (result.stub || !result.workflow?.model)) throw Object.assign(new Error('Repair has no real writer provenance'), { code: 'publication.repair_unverified' });
         const ids = reports.map((r) => r.id);
         const draft = draftFromOutput(workflow, result.output, ids);
+        if (repair) draft.headline = repair.headline || cluster.label;
+        if (repair && draft.gaps.length) throw Object.assign(new Error('Repair left unsupported text'), { code: 'publication.repair_incomplete' });
         if (!draft.paragraphs.length) throw Object.assign(new Error('The AI run returned no cited text; no brief was made'), { code: 'brief.nothing_cited', status: 422 });
         // Stored only if the reports are still the ones the run was given (plan 201): a run that started before a report
         // was withdrawn, moved or corrected, and finishes after a newer run wrote the brief, never overwrites it.
@@ -336,28 +314,15 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
             // A new text always has a new created_at, even within the same millisecond: a review counts only for the
             // created_at it names (isApproved), so an approval of the text it replaces never carries over.
             const prev = await q.get.get(cluster.id, kind, tone);
+            if (repair && (!prev || Number(prev.created_at) !== repair.createdAt || Number(prev.check_repairs) >= 1 || Number(prev.check_lease_until) !== repair.lease || repair.lease <= store.now())) return false;
             const at = Math.max(store.now(), prev ? Number(prev.created_at) + 1 : 0);
             await q.put.run(cluster.id, kind, tone, draft.headline, JSON.stringify(draft.paragraphs), JSON.stringify(ids), JSON.stringify(draft.gaps),
                 result.runId, (result.workflow && result.workflow.model) || null, Boolean(result.stub), reports.length, Number(cluster.updated_at), at, basis);
+            if (repair) await db.prepare('UPDATE news_cluster_briefs SET check_repairs = 1 WHERE cluster_id = ? AND kind = ? AND tone = ?').run(cluster.id, kind, tone);
             return true;
         });
         if (!stored) throw Object.assign(new Error('The reports changed while this was being written, so it was not kept. Ask again to write it from the reports as they are now.'), { code: 'brief.sources_changed', status: 409 });
         return get(cluster.id, { kind, tone });
-    }
-
-    /**
-     * Whether a current brief is written again because the AI editor rejected this exact text (and no person has
-     * decided it): at most REMAKES_AFTER_REJECTION times a story, so a story the model keeps getting wrong waits for a
-     * person instead of spending runs. The new text is reviewed again on the editor's next pass.
-     */
-    async function rewriteAfterRejection(clusterId, row) {
-        if (!row || row.stub) return false;
-        const kinds = await reviewsOf(clusterId);
-        const forThisText = (r) => Boolean(r && Number(r.briefCreatedAt) === Number(row.created_at));
-        if (forThisText(kinds.person)) return false;
-        if (!forThisText(kinds.ai_editor) || kinds.ai_editor.decision !== 'rejected') return false;
-        const n = await q.editorRejections.get(clusterId);
-        return Number(n && n.n) <= REMAKES_AFTER_REJECTION;
     }
 
     /**
@@ -413,7 +378,7 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
             if (made >= limit) break;
             if (independentOf(parse(c.independence, [])) < MIN_OUTLETS) continue;
             const row = await q.get.get(c.id, 'summary', 'neutral');
-            if (current(row, parseLive(c.live), c.updated_at) && !await rewriteAfterRejection(c.id, row)) continue;
+            if (current(row, parseLive(c.live), c.updated_at)) continue;
             try { await make(c.id, { kind: 'summary', tone: 'neutral' }); made += 1; } catch (err) {
                 (log.warn || log.log)(`[News] brief for ${c.id}: ${err.code || err.message}`);
                 if (String(err.code || '').startsWith('ai.')) break;   // AI is down or refusing: try again next tick
@@ -425,43 +390,97 @@ function createBriefs({ store, ai, log = console, minOutlets = 2 }) {
     /**
      * News' AI editor (12-09): OpenVibe.AI's news.review_brief checks one current neutral summary against the reports
      * it cites and the verdict is recorded as an ai_editor review of that exact text (review-kind.js: an approval
-     * indexes the brief, "Checked by OpenVibe's AI editor"; a rejection waits for a person in /admin/review). The
+     * indexes the brief with its automatic-check date; one failed repair is held for 30 days). The
      * stub provider's synthetic verdict is never recorded. Returns the review, or null when there was nothing to check.
      */
     async function editorReview(clusterId) {
         const got = await get(clusterId, { kind: 'summary', tone: 'neutral' });
-        if (!got || !got.brief || got.brief.stub || !got.enough || !got.fresh || !got.brief.paragraphs.length) return null;
+        if (!got?.brief) return null;
+        const stamp = got.brief.created_at;
+        const lease = store.now() + 15 * 60000;
+        const claimed = await db.prepare(`UPDATE news_cluster_briefs SET check_lease_until = ?
+            WHERE cluster_id = ? AND kind = 'summary' AND tone = 'neutral' AND created_at = ?
+            AND check_lease_until <= ? AND check_expires_at IS NULL AND NOT check_dropped RETURNING *`).get(lease, clusterId, stamp, store.now());
+        if (!claimed) return null;
         const at = new Map(got.reports.map((r, i) => [r.id, i]));
         const paragraphs = got.brief.paragraphs.map((p) => ({ text: p.text, citations: (p.sources || []).map((id) => at.get(id)).filter(Number.isInteger) }));
-        let result;
+        const save = async (decision, note, evidence = null) => store.tx(async () => {
+            if (!await q.lock.get(clusterId)) return null;
+            const row = await q.get.get(clusterId, 'summary', 'neutral');
+            if (!row || Number(row.created_at) !== stamp || Number(row.check_lease_until) !== lease || lease <= store.now() ||
+                (decision === 'approved' && !current(row, liveOf(await q.reports.all(clusterId, cutoffNow())), got.cluster.updated_at))) return null;
+            const review = await db.prepare(`INSERT INTO news_brief_reviews
+                (cluster_id, kind, tone, brief_created_at, reviewer, reviewer_kind, decision, note, reviewed_at, automatic_check)
+                VALUES (?, 'summary', 'neutral', ?, ?, 'ai_editor', ?, ?, ?, ?::jsonb) RETURNING *`)
+                .get(clusterId, stamp, EDITOR_PRINCIPAL, decision, String(note || '').slice(0, 2000), store.now(), evidence ? JSON.stringify(evidence) : null);
+            await db.prepare(`UPDATE news_cluster_briefs SET check_lease_until = 0, check_expires_at = ?
+                WHERE cluster_id = ? AND kind = 'summary' AND tone = 'neutral' AND created_at = ?`)
+                .run(decision === 'rejected' ? store.now() + 30 * 86400000 : null, clusterId, stamp);
+            return reviewShape(review);
+        });
+        const repair = async (reason) => {
+            if (!Number(claimed.check_repairs)) {
+                try {
+                    await make(clusterId, { repair: { createdAt: stamp, lease, headline: got.brief.headline, paragraphs, reason } });
+                    return { decision: 'repaired' };
+                } catch (err) {
+                    if (!/^(policy|publication|input|output|brief)\./.test(err.code || '')) throw err;
+                    reason += ` Repair failed: ${err.code}.`;
+                }
+            }
+            return save('rejected', reason);
+        };
         try {
-            result = await ai.run('news.review_brief', { topic: got.cluster.label, headline: got.brief.headline, paragraphs, sources: got.reports.map(asSource) });
+            if (!got.enough) {
+                return await save('rejected', 'The complete brief no longer has enough current, verifiable source reports. It remains out of search and expires after 30 days.');
+            }
+            if (got.brief.stub || !got.fresh || !got.brief.paragraphs.length) return await repair('The brief needs to be remade from its current source reports.');
+            if (!got.brief.model) return await repair('The original writer model is unknown. Remake with recorded provenance before checking.');
+            const other = await q.pending.all(cutoffNow(), cutoffNow(), cutoffNow());
+            const text = (r) => parse(r.paragraphs, []).map((p) => p.text).join(' ');
+            const ownText = paragraphs.map((p) => p.text).join(' ');
+            const others = other.filter((r) => r.cluster_id !== clusterId);
+            if (others.some((r) => plainText(text(r)) === plainText(ownText))) return await repair('This is a copy of an existing brief.');
+            const words = new Set(plainText(got.brief.headline + ' ' + ownText).split(' '));
+            others.sort((a, b) => plainText(text(b)).split(' ').reduce((n, w) => n + Number(words.has(w)), 0) - plainText(text(a)).split(' ').reduce((n, w) => n + Number(words.has(w)), 0));
+            const result = await ai.run('news.review_brief', { topic: got.cluster.label, headline: got.brief.headline, paragraphs,
+                sources: got.reports.map(asSource), automatic: true, writer_model: got.brief.model,
+                existing_pages: others.slice(0, 20).map((r) => ({ title: r.headline || r.label, text: parse(r.paragraphs, []).map((p) => p.text).join(' ').slice(0, 4000) })) });
+            if (result.stub) return null;
+            const out = result.output || {};
+            const evidence = out.automatic_check;
+            const problems = (out.problems || []).map((p) => String(p.text || '').slice(0, 300)).filter(Boolean);
+            const note = [out.note, ...problems].filter(Boolean).join('\n');
+            if (out.decision === 'approved' && !problems.length && !out.gaps?.length && evidence?.policy === 'publication-check-1' &&
+                modelKey(evidence.writer_model) === modelKey(got.brief.model) && modelKey(evidence.reader_model) && modelKey(evidence.reader_model) !== modelKey(got.brief.model) && evidence.sources?.length === got.reports.length) {
+                return await save('approved', note, evidence);
+            }
+            return await repair(note || 'The independent automatic check did not pass.');
         } catch (err) {
-            // 12-13: a policy refusal is final (one brief was refused 540 times since 12-09, a tick at a time: OpenVibe.AI's
-            // floor reads a news story about a sexual assault case as the content itself). It is recorded as the editor's
-            // rejection, which waits for a person in /admin/review like any other, and it is not asked again.
-            if (!/^policy\./.test(String(err && err.code || ''))) throw err;
-            const why = `OpenVibe's AI editor would not review this brief (${String(err.code)}${err.message ? `: ${String(err.message).slice(0, 200)}` : ''}). A person reviews it.`;
-            return reviewShape(await q.reviewInsert.get(String(clusterId), 'summary', 'neutral', Number(got.brief.created_at), EDITOR_PRINCIPAL, reviewKind.AI_EDITOR, 'rejected', why, store.now()));
+            if (/^(policy|publication|input|output)\./.test(err?.code || '')) return await repair(`Automatic check failed: ${err.code}.`);
+            throw err;
+        } finally {
+            await db.prepare(`UPDATE news_cluster_briefs SET check_lease_until = ? WHERE cluster_id = ? AND kind = 'summary'
+                AND tone = 'neutral' AND created_at = ? AND check_lease_until = ?`).run(store.now() + 60000, clusterId, stamp, lease);
         }
-        if (result.stub) return null;
-        const out = result.output || {};
-        const problems = (Array.isArray(out.problems) ? out.problems : []).filter((p) => p && String(p.text || '').trim());
-        const decision = out.decision === 'approved' && !problems.length ? 'approved' : 'rejected';
-        const note = [String(out.note || '').trim(), ...problems.slice(0, 5).map((p) => `- ${String(p.text).trim().slice(0, 300)}`)].filter(Boolean).join('\n').slice(0, 2000) || null;
-        return reviewShape(await q.reviewInsert.get(String(clusterId), 'summary', 'neutral', Number(got.brief.created_at), EDITOR_PRINCIPAL, reviewKind.AI_EDITOR, decision, note, store.now()));
     }
 
-    /** The editor's tick: the briefs waiting that it has not decided yet (its rejection waits for a person), oldest first. */
     async function editorSweep({ limit = EDITOR_PER_TICK } = {}) {
-        if (!ai || !ai.enabled || !(ai.WORKFLOWS || []).includes('news.review_brief')) return 0;
+        // Expiry is independent of model availability. Keep the audit and source reports; drop the failing text.
+        await db.prepare(`UPDATE news_cluster_briefs SET check_dropped = true, paragraphs = '[]', headline = NULL
+            WHERE check_expires_at <= ? AND NOT check_dropped`).run(store.now());
+        if (!ai?.enabled || !(ai.WORKFLOWS || []).includes('news.review_brief')) return 0;
         let done = 0;
-        for (const item of await pendingReviews()) {
-            if (done >= limit) break;
-            if (item.reviewed) continue;
-            try { if (await editorReview(item.id)) done += 1; } catch (err) {
-                (log.warn || log.log)(`[News] AI editor on ${item.id}: ${err.code || err.message}`);
-                if (String(err.code || '').startsWith('ai.')) break;   // AI is down or refusing: the next tick tries again
+        let tried = 0;
+        for (const row of await q.pending.all(cutoffNow(), cutoffNow(), cutoffNow())) {
+            if (tried >= limit) break;
+            if (row.check_dropped || row.check_expires_at || Number(row.check_lease_until) > store.now()) continue;
+            if (isApproved(shape(row), await reviewOf(row.cluster_id))) continue;
+            tried++;
+            try { if (await editorReview(row.cluster_id)) done += 1; }
+            catch (err) {
+                (log.warn || log.log)(`[News] automatic check on ${row.cluster_id}: ${err.code || err.message}`);
+                if (String(err.code || '').startsWith('ai.')) break;
             }
         }
         return done;

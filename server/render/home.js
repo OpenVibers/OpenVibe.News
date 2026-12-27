@@ -24,7 +24,7 @@ function faq(outlets, minOutlets = 2) {
         { q: 'Where do the reports come from?', a: `From public feeds that OpenVibe.Sources collects after checking each publisher's terms and robots.txt.${names.length ? ` In the last 30 days: ${list(names)}.` : ''} News keeps headlines, links and short summaries only, and links every report back to its publisher.` },
         { q: 'Can I change how a brief is told?', a: 'Yes. A brief comes in brief, summary or explained form. When two or more outlets reported on a subject, AI can also compare how each one puts it.' },
         { q: 'What does Breaking mean?', a: `On the Live page, Breaking marks a subject that ${breakingRule(minOutlets)}. The page refreshes itself every minute.` },
-        { q: 'Why are AI briefs not in search results?', a: 'No editor has reviewed them, so they are kept out of search engines until a person does. Editors\' stories and topic pages are indexed.' },
+        { q: 'Why are AI briefs not in search results?', a: 'AI briefs enter search after an independent automatic source check. Failed briefs are repaired once, checked again, and kept out of search if they still fail.' },
         { q: 'What happens when a story is wrong?', a: 'Corrections and retractions stay on the record. A story shows its correction history, and a retracted story stays up, labelled, with the reason.' },
     ];
 }
