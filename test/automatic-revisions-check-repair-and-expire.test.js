@@ -19,7 +19,11 @@ const wf = { id: 'news.summarize_story', runId: 'run_01J8Z3K4M5N6P7Q8R9S0T1V2W3'
 
     try {
         let mode = 'down', repairs = 0;
-        const aiClient = { async run(name, input) {
+        const keys = [];
+        let interrupted = true;
+        const aiClient = { async run(name, input, opts) {
+            keys.push(opts.idempotencyKey);
+            if (interrupted) { interrupted = false; throw Object.assign(new Error('AI restarted'), { code: 'run.interrupted', runFinished: true }); }
             if (mode === 'down') throw Object.assign(new Error('Test outage'), { code: 'provider.unavailable' });
             if (name.includes('repair')) {
                 repairs++;
@@ -31,11 +35,16 @@ const wf = { id: 'news.summarize_story', runId: 'run_01J8Z3K4M5N6P7Q8R9S0T1V2W3'
         } };
         const worker = createAutomaticRevisions({ ...t.ctx, site: 'news', aiClient });
         assert.equal(await worker.sweep(), 0);
+        t.clock.advance(60001);
+        assert.equal(await worker.sweep(), 0);
+        assert.match(keys[0], /:r0$/);
+        assert.match(keys[1], /:r1$/, 'a terminal interrupted run gets a fresh key');
         assert.equal((await publish()).status, 409);
         assert.equal((await t.ctx.store.reviews.history(row.id)).length, 0);
         t.clock.advance(60001); mode = 'stub';
         assert.equal(await worker.sweep(), 0);
         assert.equal((await t.ctx.store.reviews.history(row.id)).length, 0);
+        assert.equal(keys[1], keys[2], 'an unknown network outcome preserves the key');
         t.clock.advance(60001); mode = 'pass';
         assert.equal(await worker.sweep(), 1);
         const pub = await publish();

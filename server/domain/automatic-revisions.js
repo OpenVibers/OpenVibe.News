@@ -1,7 +1,7 @@
 'use strict';
 // A revision-bound lease owns both the check and its one repair. Late results cannot change newer text.
 const { serviceAuth } = require('openvibe-contracts');
-const { createAiClient } = require('openvibe-publishing/ai');
+const { createAutomaticAi } = require('./automatic-ai');
 const authorship = require('openvibe-publishing/authorship');
 const reviewKind = require('./review-kind');
 const DAY = 86400000;
@@ -17,7 +17,7 @@ function createAutomaticRevisions({ store, config, publication, fetchImpl = glob
         tokenUrl: `${config.networkInternalUrl}/oauth/token`, clientId: config.oauth.clientId,
         clientSecret: config.oauth.clientSecret, audience: 'openvibe.ai', scope: 'ai.run.create ai.run.read', fetchImpl,
     }) : null;
-    const ai = aiClient || createAiClient({ baseUrl, tokenClient, fetch: fetchImpl });
+    const ai = aiClient || createAutomaticAi({ baseUrl, tokenClient, fetch: fetchImpl });
     const sync = async (row) => news ? publication.syncIndex(row)
         : publication.syncIndex(await db.prepare('SELECT * FROM blogs WHERE id = ?').get(row.blog_id), row);
     const revision = async (row) => row.state === 'published' ? store.revisions.get(row.id, row.published_revision) : store.revisions.head(row.id);
@@ -72,6 +72,7 @@ function createAutomaticRevisions({ store, config, publication, fetchImpl = glob
                 const claim = await db.prepare(`UPDATE ${states} SET lease_until = ? WHERE entity_id = ? AND revision = ? AND lease_until <= ? AND expires_at IS NULL AND NOT dropped RETURNING *`).get(lease, row.id, rev.number, store.now());
                 if (!claim) continue;
                 tried++;
+                let spent = false;
                 const current = async () => {
                     const fresh = await db.prepare(`SELECT * FROM ${table} WHERE id = ? FOR UPDATE`).get(row.id);
                     const state = await db.prepare(`SELECT * FROM ${states} WHERE entity_id = ? AND revision = ?`).get(row.id, rev.number);
@@ -89,7 +90,7 @@ function createAutomaticRevisions({ store, config, publication, fetchImpl = glob
                 const validInput = input.sources.length > 0 && input.sources.length <= 50 && input.paragraphs.length > 0 && input.paragraphs.length <= 60;
                 const repair = async (reason) => {
                     if (!validInput || Number(claim.repairs)) return save('rejected', reason, null);
-                    const result = await ai.run(news ? 'news.repair_brief' : 'publishing.repair_cited', { title: input.title, paragraphs: input.paragraphs, sources: input.sources, reason }, { followMs: 180000, idempotencyKey: `${site}.repair:${row.id}:${rev.number}` });
+                    const result = await ai.run(news ? 'news.repair_brief' : 'publishing.repair_cited', { title: input.title, paragraphs: input.paragraphs, sources: input.sources, reason }, { beforeSend: current, idempotencyKey: `${site}.repair:${row.id}:${rev.number}:r${claim.spent}` });
                     const output = result.output;
                     const model = result.workflow?.model || result.provenance?.model;
                     const paragraphs = output?.paragraphs;
@@ -125,18 +126,20 @@ function createAutomaticRevisions({ store, config, publication, fetchImpl = glob
                     const nearby = others.map((x) => ({ x, score: plain(`${title(x.rev)} ${text(x.rev)}`).split(' ').reduce((n, w) => n + Number(words.has(w)), 0) })).sort((a, b) => b.score - a.score).slice(0, 20);
                     const checkInput = { ...input, automatic: true, writer_model: rec.workflow.model, existing_pages: nearby.map(({ x }) => ({ title: title(x.rev).slice(0, 300), text: text(x.rev).slice(0, 4000) })) };
                     if (news) { delete checkInput.site; delete checkInput.kind; delete checkInput.title; checkInput.headline = input.title; }
-                    const result = await ai.run(news ? 'news.review_brief' : 'publishing.review_cited', checkInput, { followMs: 180000, idempotencyKey: `${site}.check:${row.id}:${rev.number}` });
+                    const result = await ai.run(news ? 'news.review_brief' : 'publishing.review_cited', checkInput, { beforeSend: current, idempotencyKey: `${site}.check:${row.id}:${rev.number}:r${claim.spent}` });
                     const output = result.output || {};
                     const evidence = output.automatic_check;
+                    if (result.synthetic) spent = true;
                     const passed = !result.synthetic && output.decision === 'approved' && !output.problems?.length && !output.gaps?.length && evidence?.policy === 'publication-check-1' && key(evidence.writer_model) === key(rec.workflow.model) && key(evidence.reader_model) && key(evidence.reader_model) !== key(rec.workflow.model) && evidence.sources?.length === input.sources.length;
                     if (passed) { if (await save('approved', output.note || 'All automatic checks passed.', evidence)) done++; }
                     else if (!result.synthetic && await repair(output.note || 'The independent source check did not pass.')) done++;
                 } catch (err) {
+                    if (err.runFinished) spent = true;
                     if (/^(publication|policy|input|output)\./.test(err.code || '')) {
-                        try { if (await repair(String(err.message))) done++; } catch (repairError) { if (/^(publication|policy|input|output)\./.test(repairError.code || '') && await save('rejected', `Check and repair failed: ${repairError.code}`, null)) done++; }
+                        try { if (await repair(String(err.message))) done++; } catch (repairError) { if (repairError.runFinished) spent = true; if (/^(publication|policy|input|output)\./.test(repairError.code || '') && await save('rejected', `Check and repair failed: ${repairError.code}`, null)) done++; }
                     } else log.warn(`[${site}] automatic check deferred: ${err.code || 'unavailable'}`);
                 } finally {
-                    await db.prepare(`UPDATE ${states} SET lease_until = ? WHERE entity_id = ? AND revision = ? AND lease_until = ?`).run(store.now() + 60000, row.id, rev.number, lease);
+                    await db.prepare(`UPDATE ${states} SET lease_until = ?, spent = spent + ? WHERE entity_id = ? AND revision = ? AND lease_until = ?`).run(store.now() + 60000, Number(spent), row.id, rev.number, lease);
                 }
             }
             return done;

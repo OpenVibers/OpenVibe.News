@@ -11,3 +11,5 @@ Checks and repairs update the search index only. They preserve the original publ
 ## Rollout
 
 Deploy OpenVibe.AI's automatic source checks and repair workflows first, with a working reader model different from the writer. Then deploy this service and its migrations with its existing worker enabled. Its oldest-first sweep includes historical content; there is no new-content cutoff. Do not claim the production backlog drained until live checks and stored evidence have been inspected. No library version bump is required.
+
+Completed AI infrastructure failures spend their idempotency key; the next attempt uses a new generation. An unknown network outcome keeps its key so a run that may still be working is not duplicated. The local automatic AI adapter preserves source-policy errors and checks the revision again immediately before dispatch.
