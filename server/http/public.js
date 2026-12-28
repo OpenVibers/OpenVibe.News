@@ -23,7 +23,6 @@ const express = require('express');
 const ovServe = require('openvibe-shared/serve');
 const frame = require('openvibe-shared/frame');
 const showcase = require('openvibe-shared/showcase');
-const related = require('openvibe-shared/related');
 const rateLimit = require('express-rate-limit');
 const seo = require('openvibe-publishing/seo');
 const ssr = require('openvibe-publishing/ssr');
@@ -45,6 +44,21 @@ const HOME_DESCRIPTION = 'News you can check: AI briefs and stories where every 
 const PER_PAGE = 20;
 
 const STORY_BODY = '<div class="story-body">';
+
+/**
+ * A library News may run without: null when the pinned package does not have it (the path is not exported or not there),
+ * any other load error still throws. openvibe-shared/related ships with OpenVibe.Shared #1317, after the Shared release
+ * News pins: until a pin has it, a story prints no relatives and every page still serves.
+ */
+function optional(load) {
+    try {
+        return load();
+    } catch (err) {
+        if (err && (err.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || err.code === 'MODULE_NOT_FOUND')) return null;
+        throw err;
+    }
+}
+const related = optional(() => require('openvibe-shared/related'));
 
 /** A share lookup that threw (the story route): truthy, so the route asks canView instead of serving it as public. */
 const LOOKUP_FAILED = Object.freeze({ failed: true });
@@ -376,7 +390,16 @@ function createPublicRoutes(ctx) {
         const decision = preview ? await publication.decide(story, m.rev, { state: 'draft' }) : m.decision;
         const crumbs = [{ name: 'OpenVibe.News', url: '/' }, ...(m.topic ? [{ name: m.topic.name, url: publication.topicPath(m.topic) }] : []), { name: m.headline }];
         const cacheable = !preview && story.audience === 'public' && (story.state === 'published' || story.state === 'retracted');
-        const comments = preview ? null : await commentsFor(req, story, m.headline);
+        // What else OpenVibe has on the story's subject (openvibe-shared/related): rows the public Search Fabric answers,
+        // printed in the HTML so a crawler sees them too. The headline goes to Search only for a published story everyone
+        // may read: never a preview, a narrowed story's headline or a retracted story. The search never throws and waits
+        // at most 800 ms, alongside the Community thread. ctx.related is a test's stand-in for the library (null: absent).
+        const lib = ctx.related !== undefined ? ctx.related : related;
+        const asksSearch = Boolean(lib) && !preview && story.audience === 'public' && story.state === 'published' && !m.retraction;
+        const [comments, relatives] = await Promise.all([
+            preview ? null : commentsFor(req, story, m.headline),
+            asksSearch ? Promise.resolve(lib.search(m.headline, { site: 'openvibe.news', here: m.url, limit: 6 })).catch(() => []) : [],
+        ]);
         const signedIn = req.viewer.kind === 'user' && Boolean(req.viewer.subject);
         const storyHtml = pages.storyPage(m, {
             group, breadcrumbs: crumbs, jsonUrl: `${m.path}.json`,
@@ -387,15 +410,10 @@ function createPublicRoutes(ctx) {
             // Views (render/pages.js): only a story everyone may read is counted and shows its number.
             counted: cacheable,
         });
+        // The relatives after the story; nothing found prints nothing.
+        const elsewhere = asksSearch ? lib.render({ items: relatives, q: m.headline, site: 'openvibe.news', css: ovServe.url('ov-related.css') }) : '';
         // Registry terms link in the body of a published, public, indexable story only: a preview reads
         // exactly as written, and an editor's noindex keeps the story out of the link graph too.
-        // What else OpenVibe has on the story's subject (openvibe-shared/related): rows the public Search Fabric answers,
-        // printed in the HTML so a crawler sees them too. It never waits long, never throws, and prints nothing when
-        // there is nothing; a preview never shows it. ctx.relatedFetch is a test's stand-in for the network.
-        const elsewhere = preview ? '' : related.render({
-            items: await related.search(m.headline, { site: 'openvibe.news', here: m.url, limit: 6, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) }),
-            q: m.headline, site: 'openvibe.news', css: ovServe.url('ov-related.css'),
-        });
         const body = linkStoryBody(ctx.terms, storyHtml, {
             self: m.url, public: !preview && story.audience === 'public' && story.state === 'published',
             noindex: !decision.indexable, optOut: Boolean(story.noindex),
@@ -510,4 +528,4 @@ function createPublicRoutes(ctx) {
     return { router, renderStory, notFound, messagePage, pageDecision, send };
 }
 
-module.exports = { createPublicRoutes, PER_PAGE };
+module.exports = { createPublicRoutes, PER_PAGE, optional };
