@@ -130,13 +130,15 @@ function wireSection(clusters) {
 <p><a href="/wire">The whole wire</a></p></section>`);
 }
 
-function wirePage({ clusters }) {
-    return String(h`<header class="site-header"><h1>The wire</h1><p class="lede">${WIRE_NOTE} Stories, which editors write with every paragraph cited, are on <a href="/">the front page</a>.</p></header>
+function wirePage({ clusters, breadcrumbs = [] }) {
+    return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs))}
+<header class="site-header"><h1>The wire</h1><p class="lede">${WIRE_NOTE} Stories, which editors write with every paragraph cited, are on <a href="/">the front page</a>.</p></header>
 ${clusters.length ? h`<ol class="wire-list wide">${clusters.map((c) => wireCluster(c))}</ol>` : h`<p class="empty">The sources have not reported anything new yet.</p>`}`);
 }
 
-function topicsIndex({ topics }) {
-    return String(h`<header class="site-header"><h1>Topics</h1></header>
+function topicsIndex({ topics, breadcrumbs = [] }) {
+    return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs))}
+<header class="site-header"><h1>Topics</h1></header>
 <ul class="topic-list wide">${topics.map((t) => h`<li><a href="/topics/${t.slug}">${t.name}</a>${t.description ? h` <span class="meta">— ${t.description}</span>` : ''}</li>`)}</ul>`);
 }
 
