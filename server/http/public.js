@@ -23,6 +23,7 @@ const express = require('express');
 const ovServe = require('openvibe-shared/serve');
 const frame = require('openvibe-shared/frame');
 const showcase = require('openvibe-shared/showcase');
+const related = require('openvibe-shared/related');
 const rateLimit = require('express-rate-limit');
 const seo = require('openvibe-publishing/seo');
 const ssr = require('openvibe-publishing/ssr');
@@ -103,6 +104,12 @@ function createPublicRoutes(ctx) {
     const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
     const FEEDS = [{ type: 'rss', label: 'RSS', file: 'feed.xml' }, { type: 'atom', label: 'Atom', file: 'atom.xml' }, { type: 'json', label: 'JSON Feed', file: 'feed.json' }];
     const feedsFor = (base) => FEEDS.map((f) => ({ type: f.type, label: f.label, href: `${base === '/' ? '' : base}/${f.file}`, title: f.label }));
+    // Where a public page below the home sits (the owner, 12-27: pages say what they belong to): the trail is on the page
+    // and the same trail is its BreadcrumbList. The last crumb has no address: it is the page itself.
+    const trail = (crumbs, canonical) => ({
+        crumbs,
+        jsonLd: [seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : canonical })))],
+    });
 
     // A topic page also carries the AI briefs and the wire on it (server/domain/topic-match.js); with nothing on it in
     // the last 30 days, the latest from the wire overall, said as such.
@@ -194,19 +201,26 @@ function createPublicRoutes(ctx) {
     }
 
     // What shipped on OpenVibe.News: the shared update log every OpenVibe site has.
-    router.get('/updates', (req, res) => send(req, res, 200, {
-        title: 'What shipped on OpenVibe.News', description: 'Every change deployed to OpenVibe.News, newest first.',
-        decision: pageDecision('/updates'), canonical: `${config.baseUrl}/updates`,
-        body: frame.updatesBody({ service: 'news', siteName: 'OpenVibe.News' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
-    }, { cacheable: true }));
+    router.get('/updates', (req, res) => {
+        const canonical = `${config.baseUrl}/updates`;
+        const { crumbs, ...where } = trail([{ name: 'OpenVibe.News', url: '/' }, { name: 'What shipped' }], canonical);
+        send(req, res, 200, {
+            title: 'What shipped on OpenVibe.News', description: 'Every change deployed to OpenVibe.News, newest first.',
+            decision: pageDecision('/updates'), canonical, ...where, feeds: feedsFor('/'),
+            body: ssr.breadcrumbsHtml(crumbs) + frame.updatesBody({ service: 'news', siteName: 'OpenVibe.News' }) + `<script src="${ovServe.url('shipped.js')}" defer></script>`,
+        }, { cacheable: true });
+    });
     router.get('/', wrap(async (req, res) => await listing(req, res, {})));
     // The wire (render/pages.js): what the sources report, grouped, with the outlets' own headlines and links.
     // Indexed since 12-09 (the owner: every page crawlable, none hidden from search), its links followed.
     router.get('/wire', wrap(async (req, res) => {
         const decision = pageDecision('/wire');
+        const canonical = `${config.baseUrl}/wire`;
+        const { crumbs, ...where } = trail([{ name: 'OpenVibe.News', url: '/' }, { name: 'The wire' }], canonical);
         send(req, res, 200, {
             title: 'The wire', description: 'What the sources OpenVibe.News follows report now, grouped, before an editor writes a story.',
-            decision, canonical: `${config.baseUrl}/wire`, body: pages.wirePage({ clusters: await clusters.wire({ limit: 40 }) }),
+            decision, canonical, ...where, feeds: feedsFor('/'),
+            body: pages.wirePage({ clusters: await clusters.wire({ limit: 40 }), breadcrumbs: crumbs }),
         }, { cacheable: true });
     }));
 
@@ -226,7 +240,9 @@ function createPublicRoutes(ctx) {
     const canMake = () => Boolean(briefs && config.briefs.enabled && ctx.ai && ctx.ai.enabled);
 
     router.get('/briefs', wrap(async (req, res) => {
-        send(req, res, 200, { title: 'AI briefs', description: 'What the reports on a subject say, summarized by AI with every paragraph linked to its reports.', decision: pageDecision('/briefs'), canonical: `${config.baseUrl}/briefs`, localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.briefsIndex({ briefs: briefs ? await briefs.latest(40) : [] }) }, { cacheable: true });
+        const canonical = `${config.baseUrl}/briefs`;
+        const { crumbs, ...where } = trail([{ name: 'OpenVibe.News', url: '/' }, { name: 'AI briefs' }], canonical);
+        send(req, res, 200, { title: 'AI briefs', description: 'What the reports on a subject say, summarized by AI with every paragraph linked to its reports.', decision: pageDecision('/briefs'), canonical, ...where, feeds: feedsFor('/'), localStyles: ['css/briefs.css'], styles: ['kit.css'], body: briefPages.briefsIndex({ briefs: briefs ? await briefs.latest(40) : [], breadcrumbs: crumbs }) }, { cacheable: true });
     }));
 
     router.get('/briefs/:id', wrap(async (req, res) => {
@@ -294,7 +310,9 @@ function createPublicRoutes(ctx) {
         const names = list.map((t) => t.name).join(', ');
         const text = `The ${list.length} topics OpenVibe.News follows, each with its stories, briefs and wire: ${names}.`;
         const description = text.length <= 160 ? text : `${text.slice(0, 159).replace(/[\s,]+\S*$/, '')}…`;
-        send(req, res, 200, { title: 'Topics', description, decision: pageDecision('/topics'), canonical: publication.abs('/topics'), body: pages.topicsIndex({ topics: list }) }, { cacheable: true });
+        const canonical = publication.abs('/topics');
+        const { crumbs, ...where } = trail([{ name: 'OpenVibe.News', url: '/' }, { name: 'Topics' }], canonical);
+        send(req, res, 200, { title: 'Topics', description, decision: pageDecision('/topics'), canonical, ...where, feeds: feedsFor('/'), body: pages.topicsIndex({ topics: list, breadcrumbs: crumbs }) }, { cacheable: true });
     }));
 
     router.get('/topics/:slug', wrap(async (req, res) => {
@@ -371,10 +389,17 @@ function createPublicRoutes(ctx) {
         });
         // Registry terms link in the body of a published, public, indexable story only: a preview reads
         // exactly as written, and an editor's noindex keeps the story out of the link graph too.
+        // What else OpenVibe has on the story's subject (openvibe-shared/related): rows the public Search Fabric answers,
+        // printed in the HTML so a crawler sees them too. It never waits long, never throws, and prints nothing when
+        // there is nothing; a preview never shows it. ctx.relatedFetch is a test's stand-in for the network.
+        const elsewhere = preview ? '' : related.render({
+            items: await related.search(m.headline, { site: 'openvibe.news', here: m.url, limit: 6, ...(ctx.relatedFetch ? { fetch: ctx.relatedFetch } : {}) }),
+            q: m.headline, site: 'openvibe.news', css: ovServe.url('ov-related.css'),
+        });
         const body = linkStoryBody(ctx.terms, storyHtml, {
             self: m.url, public: !preview && story.audience === 'public' && story.state === 'published',
             noindex: !decision.indexable, optOut: Boolean(story.noindex),
-        });
+        }) + elsewhere;
         send(req, res, 200, {
             title: m.retraction ? `Retracted: ${m.headline}` : m.headline,
             description: m.paragraphs[0] ? m.paragraphs[0].text.slice(0, 200) : undefined,
