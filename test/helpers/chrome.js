@@ -5,8 +5,6 @@
  * start one that reaches nothing but this machine, and wait for the page instead of sleeping.
  */
 const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const h = require('openvibe-shared/browser-harness');
 
 const say = (s) => fs.writeSync(1, s + '\n'); // test/helpers/boot captures console.log
@@ -20,13 +18,12 @@ function needChrome(name) {
     process.exit(0);
 }
 
-/** Headless Chrome in a temporary profile; every host but this machine fails to resolve. close() removes the profile. */
+/**
+ * Headless Chrome in a temporary profile; every host but this machine fails to resolve. The harness makes the profile
+ * in the temporary folder and removes it on close(), when Chrome does not start, and when this process is killed.
+ */
 async function start() {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'news-chrome-'));
-    const b = await h.launch({ tmpDir, args: ['--no-proxy-server', '--disable-dev-shm-usage', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] });
-    const close = b.close;
-    b.close = async () => { await close(); fs.rmSync(tmpDir, { recursive: true, force: true }); };
-    return b;
+    return h.launch({ args: ['--no-proxy-server', '--disable-dev-shm-usage', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost'] });
 }
 
 /** Waits for the expression to be truthy in the page and answers its value. */
