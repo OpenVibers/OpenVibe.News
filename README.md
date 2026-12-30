@@ -180,7 +180,7 @@ Other tables in the same database:
 | Route | What |
 |---|---|
 | `/` | published stories, newest first (retracted ones stay, labelled) and the topics |
-| `/topics`, `/topics/:slug` | topics and each topic's stories |
+| `/topics`, `/topics/:slug` | topics and each topic's stories; beside a topic's title a Follow link to `OV_NETWORK_URL/my?topic=<slug>#notifications`, where OpenVibe.Network keeps the follow and sends the notices (only for a slug Network takes: a-z, 0-9, dashes) |
 | `/stories/:slug`, `/stories/:slug.json` | a story (text with source numbers, source table, timeline, perspectives, corrections, the Community comment thread), and the same story as data |
 | `POST /stories/:slug/comments` | comment on the story's Community thread as the signed-in member (form token) |
 | `/feed.xml`, `/atom.xml`, `/feed.json`, `/topics/:slug/{feed.xml,atom.xml,feed.json}` | feeds (News' own text only) |

@@ -209,7 +209,7 @@ function createPublicRoutes(ctx) {
             jsonLd: topic
                 ? [seo.structuredData.breadcrumbs(crumbs.map((c) => ({ name: c.name, url: c.url ? publication.abs(c.url) : canonical })))]
                 : [{ '@context': 'https://schema.org', '@type': 'WebSite', name: 'OpenVibe.News', url: publication.abs('/') }],
-            body: topic ? pages.topicPage({ topic, items, pager, feeds, breadcrumbs: crumbs, ...extras })
+            body: topic ? pages.topicPage({ topic, items, pager, feeds, breadcrumbs: crumbs, networkUrl: config.networkUrl, ...extras })
                 : pages.home({ items, pager, topics: await topics.list(), feeds }),
         }, { cacheable: true });
     }

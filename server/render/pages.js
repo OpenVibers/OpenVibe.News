@@ -11,6 +11,7 @@ const ssr = require('openvibe-publishing/ssr');
 
 const { html: h, raw } = ssr;
 const kit = require('openvibe-shared/kit');
+const glyphs = require('openvibe-shared/glyphs');
 const ovServe = require('openvibe-shared/serve');
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
@@ -142,11 +143,26 @@ function topicsIndex({ topics, breadcrumbs = [] }) {
 <ul class="topic-list wide">${topics.map((t) => h`<li><a href="/topics/${t.slug}">${t.name}</a>${t.description ? h` <span class="meta">— ${t.description}</span>` : ''}</li>`)}</ul>`);
 }
 
-function topicPage({ topic, items, pager, feeds, breadcrumbs, topicBriefs = [], topicWire = [], latestWire = [] }) {
+// A topic slug OpenVibe.Network takes for a follow (its notifications/topic-alerts.js TOPIC_RE): any other gets no link.
+const FOLLOWABLE_TOPIC = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/**
+ * Follow a topic (Network #1555): a plain link to the person's notifications on OpenVibe.Network, which asks with its
+ * Follow button (or offers the sign-in first and comes back to it). Network keeps the follow and sends the notices;
+ * News only links there. The same link for every reader, so a cached anonymous page stays one page for all.
+ */
+function followTopicLink(topic, networkUrl) {
+    if (!networkUrl || !topic || !FOLLOWABLE_TOPIC.test(String(topic.slug || ''))) return '';
+    const href = `${String(networkUrl).replace(/\/+$/, '')}/my?topic=${encodeURIComponent(topic.slug)}#notifications`;
+    const tip = `Get a notice on OpenVibe.Network when something new on ${topic.name} is published`;
+    return h`<a class="topic-follow" href="${href}" title="${tip}">${raw(glyphs.svg('bell', { size: 18 }))}<span>Follow</span></a>`;
+}
+
+function topicPage({ topic, items, pager, feeds, breadcrumbs, topicBriefs = [], topicWire = [], latestWire = [], networkUrl = null }) {
     const first = !pager || pager.page === 1;
     const quiet = first && !items.length && !topicBriefs.length && !topicWire.length;
     return String(h`${raw(ssr.breadcrumbsHtml(breadcrumbs))}
-<header class="site-header"><h1>${topic.name}</h1>${topic.description ? h`<p class="lede">${topic.description}</p>` : ''}${raw(feedLinksHtml(feeds))}</header>
+<header class="site-header"><div class="topic-head"><h1>${topic.name}</h1>${followTopicLink(topic, networkUrl)}</div>${topic.description ? h`<p class="lede">${topic.description}</p>` : ''}${raw(feedLinksHtml(feeds))}</header>
 ${items.length ? h`<section aria-label="Stories">${storyList(items, '')}</section>` : ''}
 ${raw(briefsSection(topicBriefs))}
 ${topicWire.length ? h`<section class="wire" aria-labelledby="topic-wire-h"><h2 id="topic-wire-h">From the wire on ${topic.name}</h2>
@@ -285,4 +301,4 @@ function message({ heading, text, action, status = null, icon = null, more = [] 
         report: code === 404 ? { href: 'https://openvibe.help/tickets/new?site=openvibe.news', label: 'Report a broken link' } : null });
 }
 
-module.exports = { home, topicsIndex, topicPage, storyPage, commentsSection, sharedGate, message, storyList, time, dateLabel, cites, httpHref, wireSection, wirePage, viewCount, viewOpen, VIEW_OPEN };
+module.exports = { home, topicsIndex, topicPage, followTopicLink, storyPage, commentsSection, sharedGate, message, storyList, time, dateLabel, cites, httpHref, wireSection, wirePage, viewCount, viewOpen, VIEW_OPEN };
