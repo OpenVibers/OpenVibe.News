@@ -6,40 +6,31 @@
  * paragraph's lines don't spread, and the page doesn't scroll sideways. A paragraph and a perspective citing ten
  * sources (440 px of tap areas against 358 px of text at 390 px) wrap their numbers onto a second row instead, and the
  * timeline's citations get the same tap areas. At 1280 px with a mouse, Tab reaches a citation with a visible ring and
- * Enter brings its report row into view. Paper and Vibe. Skipped without Chrome.
+ * Enter brings its report row into view. Paper and Vibe. Taps and keys are real input events (test/helpers/chrome.js).
  * OV_SHOTS=<dir> also writes the 390 and 1280 px shots.
+ *
+ * Skipped (exit 0) without Chrome, or with OV_SKIP_BROWSER=1; OV_REQUIRE_BROWSER=1 makes a missing Chrome an error.
  */
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
+const h = require('openvibe-shared/browser-harness');
+const c = require('./helpers/chrome');
+c.needChrome('citation-targets-chrome');
 const { boot, launchReports } = require('./helpers/boot');
 
-let playwright = null;
-for (const m of ['playwright', 'playwright-core', process.env.PLAYWRIGHT_MODULE].filter(Boolean)) {
-    try { playwright = require(m); break; } catch { /* the next one */ }
-}
-const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
-if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)) {
-    console.log('citation-targets-chrome: skipped (no Chrome; set CHROME_BIN and PLAYWRIGHT_MODULE)');
-    process.exit(0);
-}
 const run = (output) => ({ status: 201, run: { id: 'run_01J8Z3V9Q6N1X2Y3Z4A5B6C7E1', status: 'succeeded', workflow: { key: 'news.summarize_story', version: 3 }, synthetic: false, provenance: { model: 'test-model' }, output } });
 
-// Every citation link on the page: its box, whether its edges hit it, and the paragraph around it.
+// Every citation link on the page: its box and the paragraph around it.
 function measure() {
     const links = [...document.querySelectorAll('.cites a')];
     return {
         scroll: document.documentElement.scrollWidth - window.innerWidth,
         links: links.map((a) => {
-            a.scrollIntoView({ block: 'center' });
             const r = a.getBoundingClientRect();
-            const cx = r.left + r.width / 2, cy = r.top + r.height / 2; // the middle of each edge, 1 px in, and the centre
-            const pts = [[cx, r.top + 1], [cx, r.bottom - 1], [r.left + 1, cy], [r.right - 1, cy], [cx, cy]];
-            const miss = pts.map(([x, y]) => [x, y, document.elementFromPoint(x, y)]).filter(([, , e]) => !e || !(e === a || a.contains(e)))
-                .map(([x, y, e]) => `${Math.round(x)},${Math.round(y)} → ${e ? `${e.tagName.toLowerCase()}.${e.className || ''} ${(e.textContent || '').slice(0, 20)}` : 'nothing'}`);
             // Inside the viewport across: the page clips sideways overflow, so a number past the edge has no scroll to reach it.
             const inside = r.left >= 0 && r.right <= document.documentElement.clientWidth;
-            return { text: a.textContent, w: r.width, h: r.height, miss, inside, box: [r.left, r.top, r.right, r.bottom].map(Math.round) };
+            return { text: a.textContent, w: r.width, h: r.height, inside, box: [r.left, r.right].map(Math.round) };
         }),
         // Groups whose numbers wrap onto more than one row of tap areas (a long citation list on a phone).
         wrapped: [...document.querySelectorAll('.cites')].filter((s) => s.getBoundingClientRect().height > 45).map((s) => ({ in: s.parentElement.tagName.toLowerCase(), n: s.querySelectorAll('a').length })),
@@ -48,6 +39,30 @@ function measure() {
         lines: [...document.querySelectorAll('.cites')].filter((s) => s.getBoundingClientRect().height <= 45).map((s) => { const p = s.parentElement, cs = getComputedStyle(p); return (p.getBoundingClientRect().height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)) / parseFloat(cs.lineHeight); }),
     };
 }
+
+// Citation i in the middle of the screen: where to tap it (the middle of each edge, 1 px in, and the centre). A touch
+// event carries whole pixels, and a wrapped group's rows meet on a half pixel (448.5): 1 px in from there is 447.5, which
+// the event rounds onto the edge the row below shares. So each point is 1 px in from the box's whole-pixel edges.
+function aim(i) {
+    const a = document.querySelectorAll('.cites a')[i];
+    a.scrollIntoView({ block: 'center' });
+    const r = a.getBoundingClientRect();
+    const top = Math.ceil(r.top) + 1, bottom = Math.floor(r.bottom) - 1, left = Math.ceil(r.left) + 1, right = Math.floor(r.right) - 1;
+    const cx = Math.round(r.left + r.width / 2), cy = Math.round(r.top + r.height / 2);
+    return { pts: [[cx, top], [cx, bottom], [left, cy], [right, cy], [cx, cy]], box: [r.left, r.top, r.right, r.bottom].map(Math.round) };
+}
+
+// Every click (a tap makes one) is noted with the citation it reached, if any, and goes nowhere, so the page holds still.
+function noteTaps() {
+    window.__taps = [];
+    document.addEventListener('click', (e) => {
+        const el = e.target, a = el.closest && el.closest('a');
+        window.__taps.push({ i: [...document.querySelectorAll('.cites a')].indexOf(a), what: `${el.tagName.toLowerCase()}.${el.className || ''} ${(el.textContent || '').slice(0, 20)}` });
+        e.preventDefault();
+    }, true);
+}
+
+const shoot = async (p, file) => fs.writeFileSync(file, Buffer.from((await p.send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
 
 (async () => {
     const t = await boot({ ai: true });
@@ -92,51 +107,73 @@ function measure() {
         assert.strictEqual(await t.ctx.briefs.sweep(), 1);
         const pages = { story: `/stories/${pub.json().story.slug}`, brief: `/briefs/${clusterId}` };
 
-        browser = await playwright.chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
+        browser = await c.start();
         const shots = process.env.OV_SHOTS;
         for (const theme of ['paper', 'vibe']) {
             for (const [name, url] of Object.entries(pages)) {
-                const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
-                const p = await phone.newPage();
-                assert.strictEqual((await p.goto(`${t.base}${url}?ov-try=${theme}`, { waitUntil: 'load' })).status(), 200);
-                assert.ok(await p.evaluate(() => matchMedia('(pointer: coarse)').matches), 'the phone context has a coarse pointer');
-                const m = await p.evaluate(measure);
+                const phone = await browser.newContext();
+                const p = await h.openPage(browser, phone, { width: 390, height: 844 });
+                await p.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+                await p.goto(`${t.base}${url}?ov-try=${theme}`, { quietMs: 150 });
+                assert.strictEqual(p.state.doc && p.state.doc.status, 200);
+                await c.until(p, "document.readyState === 'complete'", { why: `${name} loaded` });
+                assert.ok(await p.evaluate("matchMedia('(pointer: coarse)').matches"), 'the phone page has a coarse pointer');
+                const m = await p.evaluate(`(${measure})()`);
                 const where = `${name} ${theme} 390 touch`;
                 assert.ok(m.links.length >= 2, `${where}: citations drawn (${m.links.length})`);
                 assert.ok(m.scroll <= 0, `${where}: no sideways scroll (${m.scroll}px)`);
-                for (const l of m.links) {
+                await p.evaluate(`(${noteTaps})()`);
+                let taps = 0;
+                for (const [i, l] of m.links.entries()) {
                     assert.ok(l.inside, `${where}: citation ${l.text} sits outside the 390 px screen (${l.box})`);
                     assert.ok(l.w >= 44 && l.h >= 44, `${where}: citation ${l.text} is ${l.w.toFixed(1)}×${l.h.toFixed(1)} px, under 44×44`);
-                    assert.deepStrictEqual(l.miss, [], `${where}: citation ${l.text}: a tap at its edge lands on something else (${l.box})`);
+                    const { pts, box } = await p.evaluate(`(${aim})(${i})`);
+                    for (const [x, y] of pts) await c.tap(p, x, y);
+                    await c.until(p, `window.__taps.length >= ${taps + pts.length}`, { timeout: 5000, why: `${where}: each tap on citation ${l.text} makes a click` });
+                    const hits = await p.evaluate(`window.__taps.slice(${taps})`);
+                    taps += pts.length;
+                    assert.strictEqual(hits.length, pts.length, `${where}: citation ${l.text}: one click for each tap`);
+                    const miss = pts.map(([x, y], k) => (hits[k].i === i ? null : `${x},${y} → ${hits[k].what}`)).filter(Boolean);
+                    assert.deepStrictEqual(miss, [], `${where}: citation ${l.text}: a tap at its edge lands on something else (${box})`);
                 }
                 if (name === 'story') {
                     // Ten numbers in the paragraph and in the perspective wrap onto a second row; the timeline's one fits.
                     assert.deepStrictEqual(m.wrapped, [{ in: 'p', n: 10 }, { in: 'li', n: 10 }], `${where}: the ten-number groups wrap (${JSON.stringify(m.wrapped)})`);
-                    assert.ok(await p.locator('.timeline .cites a').count() === 1, `${where}: the timeline entry is cited`);
+                    assert.strictEqual(await p.evaluate("document.querySelectorAll('.timeline .cites a').length"), 1, `${where}: the timeline entry is cited`);
                 }
-                if (shots) { fs.mkdirSync(shots, { recursive: true }); await p.locator('.cites').first().scrollIntoViewIfNeeded(); await p.screenshot({ path: path.join(shots, `${name}-390-${theme}.png`) }); }
+                if (shots) { fs.mkdirSync(shots, { recursive: true }); await p.evaluate("document.querySelector('.cites').scrollIntoView({ block: 'nearest' })"); await shoot(p, path.join(shots, `${name}-390-${theme}.png`)); }
                 m.lines.forEach((n) => assert.ok(Math.abs(n - Math.round(n)) < 0.05, `${where}: a cited paragraph is ${n.toFixed(2)} lines tall: the tap areas spread its lines`));
-                await phone.close();
+                await p.close();
+                await phone.dispose();
 
-                const desk = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-                const d = await desk.newPage();
-                await d.goto(`${t.base}${url}?ov-try=${theme}`, { waitUntil: 'load' });
-                const first = d.locator('.cites a').first();
-                const target = (await first.getAttribute('href')).slice(1);
-                await first.focus();
-                const ring = await first.evaluate((a) => { const s = getComputedStyle(a); return a.matches(':focus-visible') && ((s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2) || s.boxShadow !== 'none'); });
+                const desk = await browser.newContext();
+                const d = await h.openPage(browser, desk, { width: 1280, height: 800 });
+                await d.send('Emulation.setFocusEmulationEnabled', { enabled: true });
+                await d.goto(`${t.base}${url}?ov-try=${theme}`, { quietMs: 150 });
+                assert.strictEqual(d.state.doc && d.state.doc.status, 200);
+                await c.until(d, "document.readyState === 'complete'", { why: `${name} loaded` });
+                const target = (await d.evaluate("document.querySelector('.cites a').getAttribute('href')")).slice(1);
+                // Tab from the top of the page until the first citation has the focus.
+                let reached = false;
+                for (let k = 0; k < 300 && !reached; k++) {
+                    await c.press(d, 'Tab');
+                    reached = await d.evaluate("document.activeElement === document.querySelector('.cites a')");
+                }
+                assert.ok(reached, `${name} ${theme} 1280: Tab reaches the first citation`);
+                const ring = await d.evaluate("(() => { const a = document.activeElement, s = getComputedStyle(a); return a.matches(':focus-visible') && ((s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2) || s.boxShadow !== 'none'); })()");
                 assert.ok(ring, `${name} ${theme} 1280: a focused citation shows a ring`);
-                if (shots) await d.screenshot({ path: path.join(shots, `${name}-1280-${theme}.png`) });
-                await d.keyboard.press('Enter');
-                await d.waitForFunction((id) => location.hash === `#${id}`, target);
-                const row = await d.evaluate((id) => { const r = document.getElementById(id).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; }, target);
+                if (shots) await shoot(d, path.join(shots, `${name}-1280-${theme}.png`));
+                await c.press(d, 'Enter');
+                await c.until(d, `location.hash === ${JSON.stringify(`#${target}`)}`, { why: `${name} ${theme} 1280: Enter follows the citation` });
+                const row = await d.evaluate(`(() => { const r = document.getElementById(${JSON.stringify(target)}).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; })()`);
                 assert.ok(row.top >= 0 && row.bottom <= row.h, `${name} ${theme} 1280: Enter shows report row #${target} (${row.top}..${row.bottom})`);
-                await desk.close();
+                await d.close();
+                await desk.dispose();
             }
         }
-        console.log('citation-targets-chrome: story and brief citations are 44 px tap areas on a phone and keyboard links at 1280, in Paper and Vibe');
+        c.say('citation-targets-chrome: story and brief citations are 44 px tap areas on a phone and keyboard links at 1280, in Paper and Vibe');
     } finally {
-        if (browser) await browser.close();
+        if (browser) await browser.close().catch(() => {});
         await t.close();
     }
 })().catch((err) => {
