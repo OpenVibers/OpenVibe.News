@@ -2,7 +2,8 @@
 /**
  * The few things News' real-Chrome tests do on top of openvibe-shared/browser-harness: decide whether a browser runs
  * (OV_SKIP_BROWSER=1 skips on purpose, OV_REQUIRE_BROWSER=1 makes a missing Chrome an error, else no Chrome skips),
- * start one that reaches nothing but this machine, and wait for the page instead of sleeping.
+ * start one that reaches nothing but this machine, wait for the page instead of sleeping, and send real touch and key
+ * input (the events Chrome gets from a finger or a keyboard, not a script's click() or focus()).
  */
 const fs = require('fs');
 const h = require('openvibe-shared/browser-harness');
@@ -37,4 +38,18 @@ async function until(p, expression, { timeout = 15000, why = expression } = {}) 
 
 const setCookie = (p, name, value, url) => p.send('Network.setCookie', { name, value, url, path: '/' });
 
-module.exports = { needChrome, start, until, setCookie, say };
+/** A finger down and up at x, y (CSS px in the viewport) on a page opened at a phone width (touch is on there). */
+async function tap(p, x, y) {
+    await p.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    await p.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
+const KEYS = { Tab: { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 }, Enter: { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' } };
+/** One key pressed and let go: 'Tab' or 'Enter'. */
+async function press(p, name) {
+    const { text, ...key } = KEYS[name];
+    await p.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...key, ...(text ? { text, unmodifiedText: text } : {}) });
+    await p.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+}
+
+module.exports = { needChrome, start, until, setCookie, tap, press, say };
