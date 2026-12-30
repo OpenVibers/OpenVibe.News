@@ -1,21 +1,15 @@
 'use strict';
 /**
- * A long story on a phone: the impression ref sits on the compact header, so it can reach the
- * 50% visibility threshold while the full article (many screens tall) cannot. Skipped without Chrome.
+ * A long story on a phone: the impression ref sits on the compact header, so it can reach the 50% visibility threshold
+ * while the full article (many screens tall) cannot. In a real headless Chrome at 390×844 with touch.
+ *
+ * Skipped (exit 0) without Chrome, or with OV_SKIP_BROWSER=1; OV_REQUIRE_BROWSER=1 makes a missing Chrome an error.
  */
 const assert = require('assert');
-const fs = require('fs');
+const h = require('openvibe-shared/browser-harness');
+const c = require('./helpers/chrome');
+c.needChrome('story-view-mobile-chrome');
 const { boot, launchReports } = require('./helpers/boot');
-
-let playwright = null;
-try { playwright = require('playwright'); } catch {
-    try { playwright = require(process.env.PLAYWRIGHT_MODULE || '/home/workstation/openvibe/work/OpenVibe.Games/node_modules/playwright'); } catch { playwright = null; }
-}
-const CHROME = process.env.CHROME_BIN || '/usr/bin/google-chrome';
-if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)) {
-    console.log('story-view-mobile-chrome: skipped (no Chrome; set CHROME_BIN)');
-    process.exit(0);
-}
 
 (async () => {
     const t = await boot();
@@ -33,12 +27,13 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
         const pub = await t.api(`/stories/${story.id}/publish`, { json: {} });
         assert.strictEqual(pub.status, 200, pub.text);
 
-        browser = await playwright.chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
-        const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-        const page = await ctx.newPage();
-        const res = await page.goto(`${t.base}/stories/${pub.json().story.slug}`, { waitUntil: 'load', timeout: 15000 });
-        assert.strictEqual(res.status(), 200);
-        const seen = await page.evaluate(() => {
+        browser = await c.start();
+        const ctx = await browser.newContext();
+        const page = await h.openPage(browser, ctx, { width: 390, height: 844 });
+        await page.goto(`${t.base}/stories/${pub.json().story.slug}`);
+        assert.strictEqual(page.state.doc && page.state.doc.status, 200);
+        await c.until(page, "document.querySelector('article.story')", { why: 'the story is on the page' });
+        const seen = await page.evaluate(`(() => {
             const article = document.querySelector('article.story');
             const tracked = article && article.querySelector('[data-ov-view]');
             const ratio = (el) => {
@@ -54,15 +49,16 @@ if (process.env.OV_SKIP_BROWSER === '1' || !playwright || !fs.existsSync(CHROME)
                 articleRatio: article ? ratio(article) : 1,
                 articleHeight: article ? article.getBoundingClientRect().height : 0,
             };
-        });
+        })()`);
         assert.strictEqual(seen.trackedIsHeader, true, 'the compact header carries the impression ref');
         assert.strictEqual(seen.articleHasRef, false, 'the whole article is not observed');
         assert.ok(seen.headerRatio >= 0.5, `on a 390×844 phone the header is at least half visible (${seen.headerRatio})`);
         assert.ok(seen.articleRatio < 0.5, `the whole long article cannot reach the 50% threshold (${seen.articleRatio})`);
         assert.ok(seen.articleHeight > 844, `the article is many screens tall (${seen.articleHeight}px)`);
-        console.log('story-view-mobile-chrome: a long phone story tracks its compact header, not the whole article');
+        await ctx.dispose();
+        c.say('story-view-mobile-chrome: a long phone story tracks its compact header, not the whole article');
     } finally {
-        if (browser) await browser.close();
+        if (browser) await browser.close().catch(() => {});
         await t.close();
     }
 })().catch((err) => {
