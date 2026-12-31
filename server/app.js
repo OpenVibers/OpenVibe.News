@@ -39,6 +39,7 @@ const { createTopics } = require('./domain/topics');
 const { createReading } = require('./domain/reading');
 const { createPublicRoutes } = require('./http/public');
 const { createMenuCard } = require('./menu-card');
+const { createFeedList } = require('./feed-public');
 const { createHome } = require('./domain/home');
 const { createEditorRoutes } = require('./http/editor');
 const { createApi } = require('./http/api');
@@ -257,15 +258,7 @@ async function createApp(opts = {}) {
         const { createFeedSource, FEED_PATH } = require('openvibe-shared/feed-source');
         app.get(FEED_PATH, createFeedSource({
             site: 'news', siteName: 'News', origin: 'https://openvibe.news',
-            list: async ({ limit }) => {
-                const { stories: rows } = await stories.listPublished({ limit: limit * 2 });
-                const items = await reading.listItems(rows);
-                return items.filter((i) => !i.retracted).slice(0, limit).map((i) => ({
-                    id: String(i.story.id), type: 'story', kind: 'news',
-                    title: i.headline, text: i.lede, url: publication.abs(i.url),
-                    at: i.published_at == null ? null : new Date(i.published_at).toISOString(),
-                }));
-            },
+            list: createFeedList({ stories, reading, publication }),
         }));
     }
     app.use('/api/v1', rateLimit({ windowMs: 60_000, max: 240, standardHeaders: true, legacyHeaders: false }), createApi(ctx));
