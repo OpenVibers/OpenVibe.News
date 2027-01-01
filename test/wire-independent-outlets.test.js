@@ -9,6 +9,7 @@
 const assert = require('assert');
 const { boot, check, done, makeClock, launchReports } = require('./helpers/boot');
 const pages = require('../server/render/pages');
+const { MISSING_SOURCE_KEY } = require('../server/domain/source-items');
 
 const text = (html) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 // The line under the lead headline of each wire cluster (the front page and topic pages).
@@ -76,6 +77,23 @@ const leadLines = (html) => [...html.matchAll(/<p class="wire-lead">[\s\S]*?<\/p
             const html = pages.wireSection([{ id: 'c1', items }]);
             assert.ok(!html.includes('independent'), html);
             assert.ok(pages.wireSection([{ id: 'c1', items: items.map((i) => ({ ...i, source_key: 'one-feed' })) }]).includes('3 reports by 1 independent outlet, under 3 names (A, B, C)'));
+        });
+
+        await check('stored-missing-key: the placeholder ingest stores for a missing feed key never makes the line say one outlet', async () => {
+            // domain/source-items.js stores String(item.source_key || 'unknown'); the wire reads that value back.
+            assert.strictEqual(MISSING_SOURCE_KEY, 'unknown');
+            const items = ['a', 'b', 'c'].map((x) => ({ id: x, headline: `Report ${x}`, url: `https://${x}.example/s`, outlet: x.toUpperCase(), published_at: '2026-09-22T10:00:00Z' }));
+            const stored = pages.wireSection([{ id: 'c1', items: items.map((i) => ({ ...i, source_key: 'unknown' })) }]);
+            assert.ok(!stored.includes('independent'), stored);
+            assert.ok(stored.includes('3 reports (A, B, C)'), stored);
+            // One item with the placeholder among real keys is enough to keep the claim away.
+            const mixed = pages.wireSection([{ id: 'c1', items: items.map((i, n) => ({ ...i, source_key: n === 0 ? 'unknown' : 'one-feed' })) }]);
+            assert.ok(!mixed.includes('independent'), mixed);
+            // A real shared feed key still says one outlet; three distinct real keys on three domains say nothing more.
+            assert.ok(pages.wireSection([{ id: 'c1', items: items.map((i) => ({ ...i, source_key: 'one-feed' })) }]).includes('3 reports by 1 independent outlet, under 3 names (A, B, C)'));
+            const distinct = pages.wireSection([{ id: 'c1', items: items.map((i) => ({ ...i, source_key: `feed-${i.id}` })) }]);
+            assert.ok(!distinct.includes('independent'), distinct);
+            assert.ok(distinct.includes('3 reports (A, B, C)'), distinct);
         });
     } finally { await t.close(); }
     done();

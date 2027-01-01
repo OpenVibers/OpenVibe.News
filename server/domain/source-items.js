@@ -42,6 +42,9 @@ const AGENCIES = Object.freeze({
 const httpUrl = (u) => { try { const x = new URL(String(u || '')); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; } };
 const newItemId = (now) => `nsi_${ids.ulid(now)}`;
 const CURSOR = 'sources';
+// What an item is stored under when Sources sent no feed key. It is not a feed: every such item shares it, so nothing may
+// count them as one outlet by it (render/pages.js wireIndependent).
+const MISSING_SOURCE_KEY = 'unknown';
 
 // The chassis' three pull outcomes: News' own apply() outcome decides which one it is.
 const PULL_OUTCOME = { created: 'applied', updated: 'applied', unchanged: 'applied', ignored: 'hold', rejected: 'applied', removed: 'removed' };
@@ -187,7 +190,7 @@ function createIngest({ store, config, clusters, outbox, sources, discussion = n
                         VALUES (@id, @sources_item_id, @rev, @source_key, @canonical_url, @url_key, @headline, @outlet, @authors,
                         @published_at, @summary, @summary_basis, @license_note, @terms_note, @content_hash, @title_key, @status, @duplicate_of, @dedupe,
                         @retrieved_at, @now, @now)`)
-                .run({ ...n, id, sources_item_id: item.id, rev: revision, source_key: String(item.source_key || 'unknown'),
+                .run({ ...n, id, sources_item_id: item.id, rev: revision, source_key: String(item.source_key || MISSING_SOURCE_KEY),
                     status: dup ? 'duplicate' : 'active', duplicate_of: dup ? dup.of : null, dedupe: dup ? JSON.stringify({ rule: dup.rule, detail: dup.detail }) : null, now });
             await clusters.assign(await q.byId.get(id));
             const row = await q.byId.get(id);
@@ -308,4 +311,4 @@ function createIngest({ store, config, clusters, outbox, sources, discussion = n
     };
 }
 
-module.exports = { createIngest, NEAR_TITLE, CURSOR };
+module.exports = { createIngest, NEAR_TITLE, CURSOR, MISSING_SOURCE_KEY };

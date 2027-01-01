@@ -14,6 +14,7 @@ const kit = require('openvibe-shared/kit');
 const glyphs = require('openvibe-shared/glyphs');
 const ovServe = require('openvibe-shared/serve');
 const { independentOf } = require('../domain/briefs');
+const { MISSING_SOURCE_KEY } = require('../domain/source-items');
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }));
@@ -111,11 +112,12 @@ const WIRE_NOTE = 'Grouped automatically from the reports OpenVibe.Sources colle
 /**
  * How many independent outlets a wire cluster's names are (plan 201), by domain/briefs.js independentOf, the count a
  * brief's line and Breaking use: names that share a publisher or a feed are one. Null when it would only say as many as
- * there are names, or when an item lacks its feed key: without it every such item joins one outlet, so a missing field
- * never makes the wire say "one outlet".
+ * there are names, or when an item lacks its feed key, absent or stored as MISSING_SOURCE_KEY (the placeholder ingest
+ * writes for one Sources did not send): every such item would join one outlet by it, so a missing key never makes the
+ * wire say "one outlet".
  */
 function wireIndependent(items, outlets) {
-    if (outlets.length < 2 || !items.every((i) => i && i.source_key)) return null;
+    if (outlets.length < 2 || !items.every((i) => i && i.source_key && i.source_key !== MISSING_SOURCE_KEY)) return null;
     const n = independentOf(items.map((i) => ({ id: i.id, source_key: i.source_key, duplicate_of: i.duplicate_of, outlet: i.outlet, canonical_url: i.canonical_url || i.url })));
     return n >= 1 && n < outlets.length ? n : null;
 }
