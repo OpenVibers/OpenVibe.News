@@ -13,6 +13,8 @@ const { html: h, raw } = ssr;
 const kit = require('openvibe-shared/kit');
 const glyphs = require('openvibe-shared/glyphs');
 const ovServe = require('openvibe-shared/serve');
+const { independentOf } = require('../domain/briefs');
+const { MISSING_SOURCE_KEY } = require('../domain/source-items');
 
 const dateLabel = (v) => (v ? new Date(v).toISOString().slice(0, 10) : null);
 const time = (v) => raw(ssr.timeTag(v == null ? null : new Date(v).toISOString(), { label: dateLabel(v) || undefined }));
@@ -107,12 +109,29 @@ function briefsSection(briefs, { lead = false } = {}) {
 // headline and link; nothing here is written by News.
 const WIRE_NOTE = 'Grouped automatically from the reports OpenVibe.Sources collects. Nothing here is written by OpenVibe.News: each line is the outlet\'s own headline and links to its report.';
 
+/**
+ * How many independent outlets a wire cluster's names are (plan 201), by domain/briefs.js independentOf, the count a
+ * brief's line and Breaking use: names that share a publisher or a feed are one. Null when it would only say as many as
+ * there are names, or when an item lacks its feed key, absent or stored as MISSING_SOURCE_KEY (the placeholder ingest
+ * writes for one Sources did not send): every such item would join one outlet by it, so a missing key never makes the
+ * wire say "one outlet".
+ */
+function wireIndependent(items, outlets) {
+    if (outlets.length < 2 || !items.every((i) => i && i.source_key && i.source_key !== MISSING_SOURCE_KEY)) return null;
+    const n = independentOf(items.map((i) => ({ id: i.id, source_key: i.source_key, duplicate_of: i.duplicate_of, outlet: i.outlet, canonical_url: i.canonical_url || i.url })));
+    return n >= 1 && n < outlets.length ? n : null;
+}
+
 function wireCluster(c, { brief = false, i = null } = {}) {
     const items = brief ? c.items.slice(0, 1) : c.items;
     const outlets = [...new Set(c.items.map((i) => i.outlet).filter(Boolean))];
+    const reports = `${c.items.length} ${c.items.length === 1 ? 'report' : 'reports'}`;
+    const independent = wireIndependent(c.items, outlets);
+    // "3 reports by 1 independent outlet, under 3 names (A, B, C)": the words of a brief's line (render/briefs.js coverage).
+    const by = independent ? ` by ${independent} independent ${independent === 1 ? 'outlet' : 'outlets'}, under ${outlets.length} names` : '';
     return h`<li class="wire-cluster" id="wire-${c.id}"${i == null ? '' : ` data-i=${i}`}>
-${brief ? h`<p class="wire-lead">${wireLink(items[0])}</p><p class="meta">${time(items[0].published_at)} · ${c.items.length} ${c.items.length === 1 ? 'report' : 'reports'}${outlets.length ? h` (${outlets.slice(0, 4).join(', ')}${outlets.length > 4 ? ` and ${outlets.length - 4} more` : ''})` : ''}</p>`
-        : h`<ul class="wire-items">${items.map((i) => h`<li>${wireLink(i)} <span class="meta">${i.outlet ? h`${i.outlet} · ` : ''}${time(i.published_at)}</span></li>`)}</ul>`}
+${brief ? h`<p class="wire-lead">${wireLink(items[0])}</p><p class="meta">${time(items[0].published_at)} · ${reports}${by}${outlets.length ? h` (${outlets.slice(0, 4).join(', ')}${outlets.length > 4 ? ` and ${outlets.length - 4} more` : ''})` : ''}</p>`
+        : h`${by ? h`<p class="meta">${reports}${by}</p>` : ''}<ul class="wire-items">${items.map((i) => h`<li>${wireLink(i)} <span class="meta">${i.outlet ? h`${i.outlet} · ` : ''}${time(i.published_at)}</span></li>`)}</ul>`}
 </li>`;
 }
 function wireLink(i) {
