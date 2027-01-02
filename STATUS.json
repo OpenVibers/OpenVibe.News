@@ -7,14 +7,14 @@
   "runtime": "node 22, express 4, PostgreSQL 18 (openvibe-sdk/db, async) + Valkey 9",
   "port": 4820,
   "domain": "openvibe.news",
-  "contracts": "openvibe-contracts v0.521.0",
-  "sdk": "openvibe-sdk v0.266.0",
-  "shared": "openvibe-shared v4.588.0",
+  "contracts": "openvibe-contracts v0.527.0",
+  "sdk": "openvibe-sdk v0.274.0",
+  "shared": "openvibe-shared v4.601.0",
   "packages": [
-    "openvibe-publishing v1.18.0",
-    "openvibe-contracts v0.521.0",
-    "openvibe-shared v4.588.0",
-    "openvibe-sdk v0.266.0"
+    "openvibe-publishing v1.19.0",
+    "openvibe-contracts v0.527.0",
+    "openvibe-shared v4.601.0",
+    "openvibe-sdk v0.274.0"
   ],
   "capabilities": [
     "news.story.create",
@@ -52,5 +52,5 @@
     "SDK outbox events and Search index documents",
     "per-actor limits (openvibe-sdk/limits)"
   ],
-  "updated": "2026-12-31"
+  "updated": "2027-01-02"
 }

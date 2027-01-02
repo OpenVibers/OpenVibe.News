@@ -323,7 +323,7 @@ function createClusters({ store, config, outbox }) {
          */
         async topicWire(slug, { limit = 20, days = 30 } = {}) {
             const since = store.now() - days * 86400000;
-            const rows = await db.prepare(`SELECT c.id AS cid, c.label, c.window_end, i.id, i.headline, i.canonical_url, i.outlet, i.published_at, i.source_key
+            const rows = await db.prepare(`SELECT c.id AS cid, c.label, c.window_end, i.id, i.headline, i.canonical_url, i.outlet, i.published_at, i.source_key, i.duplicate_of
                 FROM news_story_clusters c JOIN news_source_items i ON i.cluster_id = c.id
                 WHERE c.status = 'open' AND c.window_end >= ? AND i.status = 'active' AND i.removed_at IS NULL
                 ORDER BY c.window_end DESC, c.id DESC`).all(since);
@@ -335,7 +335,8 @@ function createClusters({ store, config, outbox }) {
                 if (!byCluster.has(r.cid)) byCluster.set(r.cid, { id: r.cid, label: tidyLabel(r.label), updated: r.window_end, items: [], sources: new Set() });
                 const c = byCluster.get(r.cid);
                 c.sources.add(r.source_key);
-                if (r.canonical_url) c.items.push({ id: r.id, headline: r.headline, url: r.canonical_url, outlet: r.outlet, published_at: r.published_at });
+                // source_key and duplicate_of are never shown: the wire line counts independent outlets by them (render/pages.js).
+                if (r.canonical_url) c.items.push({ id: r.id, source_key: r.source_key, duplicate_of: r.duplicate_of, headline: r.headline, url: r.canonical_url, outlet: r.outlet, published_at: r.published_at });
             }
             const out = [];
             for (const c of byCluster.values()) {
