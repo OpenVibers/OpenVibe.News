@@ -2,8 +2,8 @@
 /**
  * What News hands the one feed (openvibe-shared/feed-source, GET /api/v1/feed/public): every listed story names its
  * own view ref, news:story:<id> — the ref its own page and cards already carry — so a site that shows a News story
- * from the list counts and shows its views under the same ref. The list itself is unchanged: a draft is never
- * listed, a retracted story is left out, and the endpoint still serves the same rows.
+ * from the list counts and shows its views under the same ref — on the wire too, not only in list(). The list itself
+ * is unchanged: a draft is never listed, a retracted story is left out, and the endpoint still serves the same rows.
  */
 const assert = require('assert');
 const { boot, check, done, launchReports } = require('./helpers/boot');
@@ -49,12 +49,14 @@ const BODY = [
         assert.strictEqual(page.status, 200, page.text);
         assert.ok(page.text.includes(`data-ov-view="news:story:${story.id}"`), 'the story page counts under the ref the feed row names');
 
-        // The endpoint still serves what it served before.
+        // The endpoint serves the same rows, and the ref reaches the wire: the shared feed-source keeps view_ref
+        // (openvibe-shared >= 4.590.0), so the Network reader sees the ref, not only list().
         const feed = await t.get('/api/v1/feed/public');
         assert.strictEqual(feed.status, 200, feed.text);
         const body = feed.json();
         assert.strictEqual(body.site, 'news');
         assert.deepStrictEqual(body.items.map((x) => x.id), [String(story.id)]);
+        assert.strictEqual(body.items[0].view_ref, `news:story:${story.id}`, 'the endpoint row names the story\'s own ref');
         assert.ok(!feed.text.includes('Draft that must stay out of the fee'), 'drafts are not feed items');
     });
 
